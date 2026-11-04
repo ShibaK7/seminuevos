@@ -78,6 +78,8 @@ private:
     void savePaymentNote(QWidget *parent,
                          const application::CommercialSaleDetailsDto &sale,
                          const application::CommercialPaymentDto &payment);
+    void savePaymentReceipt(QWidget *parent,
+                            const application::CommercialPaymentDto &payment);
     void saveExtraordinaryPaymentReceipt(
         QWidget *parent, const application::CommercialPaymentDto &payment);
 

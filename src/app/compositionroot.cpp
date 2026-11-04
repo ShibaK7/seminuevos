@@ -384,6 +384,10 @@ void CompositionRoot::showMain(const application::SessionDto &session)
                                    const application::CommercialPaymentDto &payment) {
                         savePaymentNote(parent, sale, payment);
                     });
+            connect(view, &SaleDetails::paymentReceiptRequested, this,
+                    [this, parent](const application::CommercialPaymentDto &payment) {
+                        savePaymentReceipt(parent, payment);
+                    });
             connect(view, &SaleDetails::extraordinaryPaymentReceiptRequested, this,
                     [this, parent](const application::CommercialPaymentDto &payment) {
                         saveExtraordinaryPaymentReceipt(parent, payment);
@@ -452,7 +456,28 @@ void CompositionRoot::savePaymentNote(
     QWidget *parent, const application::CommercialSaleDetailsDto &sale,
     const application::CommercialPaymentDto &payment)
 {
-    Q_UNUSED(sale)
+    QString error;
+    const QString html = PaymentNoteTemplate::fillTemplate(sale, payment, &error);
+    if (html.isEmpty()) {
+        QMessageBox::warning(parent, QStringLiteral("Guardar pagaré"), error);
+        return;
+    }
+
+    QString outputPath = QFileDialog::getSaveFileName(
+        parent, QStringLiteral("Guardar pagaré"),
+        PaymentNoteTemplate::suggestedFileName(payment),
+        QStringLiteral("Documento PDF (*.pdf)"));
+    if (outputPath.isEmpty())
+        return;
+    if (QFileInfo(outputPath).suffix().isEmpty())
+        outputPath += QStringLiteral(".pdf");
+    if (!PaymentNoteTemplate::writePdf(html, outputPath, &error))
+        QMessageBox::warning(parent, QStringLiteral("Guardar pagaré"), error);
+}
+
+void CompositionRoot::savePaymentReceipt(
+    QWidget *parent, const application::CommercialPaymentDto &payment)
+{
     QString error;
     const QString html = PaymentReceiptTemplate::fillTemplate(payment, &error);
     if (html.isEmpty()) {

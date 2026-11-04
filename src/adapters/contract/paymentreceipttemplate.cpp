@@ -19,7 +19,7 @@
 
 namespace {
 
-const QString kTemplatePath = QStringLiteral(":/templates/payment_template.html");
+const QString kTemplatePath = QStringLiteral(":/templates/payment_receipt_template.html");
 
 QString dateInSpanish(const QDate &date)
 {
@@ -111,7 +111,8 @@ bool PaymentReceiptTemplate::writePdf(const QString &html, const QString &output
                                       QString *error)
 {
     QTextDocument document;
-    const QUrl templateUrl(QStringLiteral("qrc:/resources/templates/payment_template.html"));
+    const QUrl templateUrl(
+        QStringLiteral("qrc:/resources/templates/payment_receipt_template.html"));
     document.setBaseUrl(templateUrl);
     if (!addImages(document, templateUrl, error))
         return false;

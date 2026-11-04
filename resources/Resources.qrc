@@ -46,6 +46,7 @@
         <file alias="receipt_expense.html">templates/receipt_expense.html</file>
         <file alias="promissory_note.html">templates/promissory_note.html</file>
         <file alias="payment_template.html">templates/payment_template.html</file>
+        <file alias="payment_receipt_template.html">templates/payment_receipt_template.html</file>
         <file>request_issuance_cfdi.html</file>
     </qresource>
 </RCC>

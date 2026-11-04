@@ -1961,34 +1961,35 @@ private slots:
         QCOMPARE(printedPaymentFolio, 1232);
 
         printRequested = false;
-        bool missingPaymentWarningShown = false;
-        QTimer::singleShot(0, &administrator, [&missingPaymentWarningShown] {
-            auto *warning = qobject_cast<QMessageBox *>(QApplication::activeModalWidget());
-            QVERIFY(warning);
-            QCOMPARE(warning->text(),
-                     QStringLiteral("No se encontraron los datos del pago seleccionado."));
-            missingPaymentWarningShown = true;
-            warning->accept();
-        });
+        printedPaymentFolio = -1;
         adminTable->selectRow(1);
         printButton->click();
-        QVERIFY(missingPaymentWarningShown);
-        QVERIFY(!printRequested);
+        QVERIFY(printRequested);
+        QCOMPARE(printedPaymentFolio, 1233);
 
         bool waiverMenuShown = false;
+        bool receiptRequested = false;
+        connect(&administrator, &SaleDetails::paymentReceiptRequested, &administrator,
+                [&receiptRequested](const application::CommercialPaymentDto &printedPayment) {
+                    receiptRequested = true;
+                    QCOMPARE(printedPayment.folio, 1232);
+                });
         const QPoint rowPoint = adminTable->visualItemRect(adminTable->item(0, 0)).center();
         QTimer::singleShot(0, &administrator, [&waiverMenuShown] {
             auto *menu = qobject_cast<QMenu *>(QApplication::activePopupWidget());
             QVERIFY(menu);
-            QCOMPARE(menu->actions().size(), 1);
+            QCOMPARE(menu->actions().size(), 2);
             QCOMPARE(menu->actions().first()->text(), QStringLiteral("Condonado"));
             QVERIFY(menu->actions().first()->isChecked());
+            QCOMPARE(menu->actions().last()->text(), QStringLiteral("Guardar recibo de cobro"));
+            menu->actions().first()->setChecked(false);
             waiverMenuShown = true;
-            menu->actions().first()->trigger();
+            menu->actions().last()->trigger();
             menu->close();
         });
         emit adminTable->customContextMenuRequested(rowPoint);
         QVERIFY(waiverMenuShown);
+        QVERIFY(receiptRequested);
         QCOMPARE(reader.waiverUpdates, 1);
         QCOMPARE(reader.lastPaymentFolio, 1232);
         QVERIFY(!reader.lastWaiverValue);
@@ -2215,6 +2216,69 @@ private slots:
         QCOMPARE(table->item(2, 10)->text(),
                  mx.toCurrencyString(64.67, QStringLiteral("$"), 2));
         QCOMPARE(table->item(2, 0)->data(Qt::UserRole + 1).toDouble(), 13472.55);
+    }
+
+    void paymentTableCanPrintNotesAndReceipts()
+    {
+        application::CommercialSaleDetailsDto details;
+        details.folio = 77;
+
+        application::CommercialPaymentDto paid;
+        paid.folio = 7701;
+        paid.saleFolio = details.folio;
+        paid.installmentNumber = 1;
+        paid.scheduledDate = QDate::currentDate().addDays(-30);
+        paid.paidDate = QDate::currentDate().addDays(-29);
+        paid.paidAmount = 1200.0;
+        paid.status = QStringLiteral("Pagado");
+
+        application::CommercialPaymentDto pending;
+        pending.folio = 7702;
+        pending.saleFolio = details.folio;
+        pending.installmentNumber = 2;
+        pending.scheduledDate = QDate::currentDate().addDays(30);
+        pending.expectedAmount = 1200.0;
+        pending.status = QStringLiteral("Pendiente");
+        details.payments = {paid, pending};
+
+        SaleDetails view(domain::UserRole::SalesAgent);
+        view.showSaleDetails(details);
+        auto *table = view.findChild<QTableWidget *>(QStringLiteral("paymentsTable"));
+        QVERIFY(table);
+
+        bool noteRequested = false;
+        connect(&view, &SaleDetails::paymentPrintRequested, &view,
+                [&noteRequested, &details](const application::CommercialSaleDetailsDto &sale,
+                                           const application::CommercialPaymentDto &payment) {
+                    noteRequested = true;
+                    QCOMPARE(sale.folio, details.folio);
+                    QCOMPARE(payment.folio, 7702);
+                });
+        table->selectRow(1);
+        view.findChild<QPushButton *>(QStringLiteral("printButton"))->click();
+        QVERIFY(noteRequested);
+
+        bool receiptRequested = false;
+        connect(&view, &SaleDetails::paymentReceiptRequested, &view,
+                [&receiptRequested](const application::CommercialPaymentDto &payment) {
+                    receiptRequested = true;
+                    QCOMPARE(payment.folio, 7701);
+                });
+        bool receiptMenuShown = false;
+        const QPoint rowPoint = table->visualItemRect(table->item(0, 0)).center();
+        QTimer::singleShot(0, &view, [&receiptMenuShown] {
+            auto *menu = qobject_cast<QMenu *>(QApplication::activePopupWidget());
+            QVERIFY(menu);
+            QCOMPARE(menu->actions().size(), 1);
+            QCOMPARE(menu->actions().first()->text(),
+                     QStringLiteral("Guardar recibo de cobro"));
+            receiptMenuShown = true;
+            menu->actions().first()->trigger();
+            menu->close();
+        });
+        emit table->customContextMenuRequested(rowPoint);
+        QVERIFY(receiptMenuShown);
+        QVERIFY(receiptRequested);
     }
 
     void paymentWaiverRequiresAdministratorRole()

@@ -48,6 +48,7 @@ signals:
     void paymentEntrySubmitted(const application::CommercialPaymentDto &payment);
     void paymentPrintRequested(const application::CommercialSaleDetailsDto &sale,
                                const application::CommercialPaymentDto &payment);
+    void paymentReceiptRequested(const application::CommercialPaymentDto &payment);
     void extraordinaryPaymentReceiptRequested(
         const application::CommercialPaymentDto &payment);
     void fullDetailsRequested();

@@ -183,8 +183,6 @@ SaleDetails::SaleDetails(domain::UserRole role, QWidget *parent)
             });
     connect(ui->paymentsTable, &QTableWidget::customContextMenuRequested,
             this, [this, isAdministrator](const QPoint &position) {
-                if (!isAdministrator)
-                    return;
                 const int row = ui->paymentsTable->rowAt(position.y());
                 if (row < 0)
                     return;
@@ -202,11 +200,25 @@ SaleDetails::SaleDetails(domain::UserRole role, QWidget *parent)
                     return;
 
                 QMenu menu(this);
-                QAction *waivedAction = menu.addAction(QStringLiteral("Condonado"));
-                waivedAction->setCheckable(true);
-                waivedAction->setChecked(payment->waived);
+                QAction *waivedAction = nullptr;
+                if (isAdministrator) {
+                    waivedAction = menu.addAction(QStringLiteral("Condonado"));
+                    waivedAction->setCheckable(true);
+                    waivedAction->setChecked(payment->waived);
+                }
+                QAction *receiptAction = nullptr;
+                if (isRecordedPayment(*payment)) {
+                    receiptAction = menu.addAction(QStringLiteral("Guardar recibo de cobro"));
+                    const application::CommercialPaymentDto receiptPayment = *payment;
+                    connect(receiptAction, &QAction::triggered, this,
+                            [this, receiptPayment] {
+                                emit paymentReceiptRequested(receiptPayment);
+                            });
+                }
+                if (menu.actions().isEmpty())
+                    return;
                 menu.exec(ui->paymentsTable->viewport()->mapToGlobal(position));
-                if (waivedAction->isChecked() != payment->waived)
+                if (waivedAction && waivedAction->isChecked() != payment->waived)
                     emit paymentWaiverChanged(paymentFolio, waivedAction->isChecked());
             });
 }
@@ -558,8 +570,8 @@ void SaleDetails::onPrintRequested()
         [paymentFolio](const application::CommercialPaymentDto &item) {
             return item.folio == paymentFolio;
         });
-    if (payment == m_saleDetails.payments.cend() || !payment->paidDate.isValid()) {
-        QMessageBox::warning(this, QStringLiteral("Guardar recibo de cobro"),
+    if (payment == m_saleDetails.payments.cend()) {
+        QMessageBox::warning(this, QStringLiteral("Guardar pagaré"),
                              QStringLiteral("No se encontraron los datos del pago seleccionado."));
         return;
     }
