@@ -271,6 +271,7 @@ CREATE TABLE sale_payments (
     status VARCHAR(20) DEFAULT 'Pendiente' CHECK (
         status IN ('Pendiente', 'Pagado', 'Parcial', 'Atrasado')
     ),
+    is_partial BOOLEAN DEFAULT FALSE,
     is_waived BOOLEAN DEFAULT FALSE,
     payment_method VARCHAR(30),
     reference_number VARCHAR(100), 

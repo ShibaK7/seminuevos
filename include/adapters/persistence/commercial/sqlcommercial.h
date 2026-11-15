@@ -21,7 +21,10 @@ public:
         int folio, QString *error) override;
     bool updatePaymentWaiver(int paymentFolio, bool waived, domain::UserRole role,
                              QString *error) override;
+    bool updatePaymentStatusesForSchedule(int saleFolio, const QDate &currentDate,
+                                          QString *error) override;
     bool recordPayment(const application::CommercialPaymentDto &payment,
+                       domain::UserRole role,
                        QString *error) override;
 
 private:

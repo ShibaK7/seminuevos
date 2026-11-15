@@ -50,6 +50,7 @@ struct CommercialPaymentDto
     double capitalAllocation = 0.0;
     double interestAllocation = 0.0;
     double remainingBalance = 0.0;
+    bool isPartial = false;
     bool waived = false;
     QString notes;
 };
@@ -64,6 +65,7 @@ struct CommercialPaymentLookupResultDto
 struct CommercialSaleDetailsDto
 {
     int folio = -1;
+    bool vehicleAcquired = false;
     QDate saleDate;
     QString buyerName;
     QString vehicleName;

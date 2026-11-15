@@ -7,7 +7,7 @@
 #include <QPointer>
 #include <QWidget>
 
-class AddPaymentDialog;
+class DialogPayment;
 
 QT_BEGIN_NAMESPACE
 namespace Ui {
@@ -53,12 +53,15 @@ private:
     void onFullDetailsRequested();
     void onUpdateFinancingRequested();
     void onAddPaymentRequested();
+    void onPaymentRowDoubleClicked(int row);
     void onPrintRequested();
+    void openPaymentDialog(const application::CommercialPaymentDto &payment,
+                           int letterNumber);
 
     Ui::SaleDetails *ui;
     const domain::UserRole m_role;
     QPointer<presentation::CommercialSaleDetailsPresenter> m_presenter;
-    QPointer<AddPaymentDialog> m_paymentDialog;
+    QPointer<DialogPayment> m_paymentDialog;
     application::CommercialSaleDetailsDto m_saleDetails;
 };
 
