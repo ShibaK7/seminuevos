@@ -2,28 +2,36 @@
 #include "adapters/contract/promissorynoteprinter.h"
 #include "presentation/commercial/commercialmainview.h"
 #include "presentation/commercial/commercialpresenter.h"
-#include "presentation/commercial/saledetails/addpaymentdialog.h"
+#include "presentation/commercial/saledetails/dialogpayment/dialogpayment.h"
 #include "presentation/commercial/saledetails/SaleDetails.h"
 #include "presentation/commercial/saledetails/saledetailspresenter.h"
 #include "presentation/commercial/registration/saledetailsview.h"
 #include "presentation/commercial/registration/salepaymentconditions.h"
 #include "presentation/commercial/registration/salewizardview.h"
+#include "presentation/common/components/outlinebutton.h"
 #include "presentation/shell/mainwindow.h"
 #include "presentation/common/tasks/taskrunner.h"
 
 #include <QComboBox>
 #include <QCheckBox>
 #include <QDateEdit>
-#include <QDateTimeEdit>
 #include <QDoubleSpinBox>
+#include <QDialogButtonBox>
+#include <QFileDialog>
+#include <QFileInfo>
+#include <QGridLayout>
+#include <QApplication>
+#include <QDialog>
 #include <QFile>
 #include <QHBoxLayout>
 #include <QLabel>
 #include <QLineEdit>
 #include <QLocale>
+#include <QMessageBox>
+#include <QMenu>
 #include <QPushButton>
-#include <QPlainTextEdit>
 #include <QTimer>
+#include <QTemporaryDir>
 #include <QTableWidget>
 #include <QTableView>
 #include <QHeaderView>
@@ -53,6 +61,10 @@ public:
     application::CommercialPaymentLookupResultDto nextPayment;
     int registrationDetailReads = 0;
     int waiverUpdates = 0;
+    int paymentStatusUpdates = 0;
+    int lastStatusSaleFolio = -1;
+    QDate lastStatusUpdateDate;
+    bool paymentStatusUpdateResult = true;
     int nextPaymentReads = 0;
     int paymentWrites = 0;
     int lastPaymentFolio = -1;
@@ -80,6 +92,33 @@ public:
     application::CommercialSaleDetailsDto saleDetails(int, QString *) override
     {
         return details;
+    }
+
+    bool updatePaymentStatusesForSchedule(int saleFolio, const QDate &currentDate,
+                                          QString *error) override
+    {
+        ++paymentStatusUpdates;
+        lastStatusSaleFolio = saleFolio;
+        lastStatusUpdateDate = currentDate;
+        if (!paymentStatusUpdateResult) {
+            if (error)
+                *error = QStringLiteral("No se pudieron actualizar los estatus de pago.");
+            return false;
+        }
+
+        for (application::CommercialPaymentDto &payment : details.payments) {
+            if (payment.saleFolio == saleFolio
+                && payment.scheduledDate < currentDate
+                && !payment.paidDate.isValid()
+                && payment.paidAmount == 0.0
+                && (payment.status == QStringLiteral("Pendiente")
+                    || payment.status == QStringLiteral("Atrasado"))) {
+                payment.status = QStringLiteral("Atrasado");
+            }
+        }
+        if (error)
+            error->clear();
+        return true;
     }
 
     application::CommercialPaymentLookupResultDto nextUnpaidPayment(int saleFolio) override
@@ -112,6 +151,7 @@ public:
     }
 
     bool recordPayment(const application::CommercialPaymentDto &payment,
+                       domain::UserRole,
                        QString *error) override
     {
         ++paymentWrites;
@@ -122,6 +162,56 @@ public:
     }
 };
 
+void schedulePaymentReceiptSave(const QString &outputPath, bool confirm = true)
+{
+    QTimer::singleShot(0, qApp, [outputPath, confirm] {
+        auto *confirmation =
+            qobject_cast<QMessageBox *>(QApplication::activeModalWidget());
+        if (!confirmation)
+            return;
+
+        if (!confirm) {
+            for (QAbstractButton *button : confirmation->buttons()) {
+                if (button->text() == QStringLiteral("Cancelar")) {
+                    button->click();
+                    return;
+                }
+            }
+            return;
+        }
+
+        QAbstractButton *continueButton = nullptr;
+        for (QAbstractButton *button : confirmation->buttons()) {
+            if (button->text() == QStringLiteral("Continuar")) {
+                continueButton = button;
+                break;
+            }
+        }
+        if (!continueButton)
+            return;
+
+        QTimer::singleShot(0, qApp, [outputPath] {
+            QFileDialog *fileDialog = nullptr;
+            for (QWidget *widget : QApplication::topLevelWidgets()) {
+                if (widget->objectName() == QStringLiteral("paymentReceiptFileDialog")) {
+                    fileDialog = qobject_cast<QFileDialog *>(widget);
+                    break;
+                }
+            }
+            if (!fileDialog)
+                return;
+            QTimer::singleShot(5000, fileDialog, [fileDialog] {
+                fileDialog->reject();
+            });
+            fileDialog->selectFile(outputPath);
+            auto *buttons = fileDialog->findChild<QDialogButtonBox *>();
+            if (buttons && buttons->button(QDialogButtonBox::Save))
+                buttons->button(QDialogButtonBox::Save)->click();
+        });
+        continueButton->click();
+    });
+}
+
 } // namespace
 
 class TstCommercialView : public QObject
@@ -129,127 +219,551 @@ class TstCommercialView : public QObject
     Q_OBJECT
 
 private slots:
-    void paymentEntryDialogValidatesAndEmitsPaymentFields()
+    void dialogPaymentValidatesAndEmitsPaymentFields()
     {
         application::CommercialPaymentDto payment;
         payment.folio = 550;
         payment.saleFolio = 123;
         payment.installmentNumber = 4;
-        payment.scheduledDate = QDate::currentDate().addDays(10);
+        payment.scheduledDate = QDate::currentDate().addDays(-1);
         payment.expectedAmount = 2500.0;
+        payment.capitalAllocation = 2300.0;
+        payment.interestAllocation = 200.0;
 
-        AddPaymentDialog dialog(payment);
+        DialogPayment dialog(payment, 4, true);
         dialog.show();
-        QCOMPARE(dialog.findChild<QLabel *>(QStringLiteral("saleFolioLabel"))->text(),
-                 QStringLiteral("123"));
-        QCOMPARE(dialog.findChild<QLabel *>(QStringLiteral("installmentNumberLabel"))->text(),
-                 QStringLiteral("4"));
-        QCOMPARE(dialog.findChild<QLabel *>(QStringLiteral("expectedAmountLabel"))->text(),
-                 QLocale(QLocale::Spanish, QLocale::Mexico)
-                     .toCurrencyString(2500.0, QStringLiteral("$"), 2));
-        auto *scheduledDate = dialog.findChild<QLabel *>(
+        QApplication::processEvents();
+        QCOMPARE(dialog.minimumWidth(), 540);
+        QCOMPARE(dialog.maximumWidth(), 560);
+        QVERIFY(dialog.width() >= 540);
+        QVERIFY(dialog.width() <= 560);
+        auto *expectedAmountField = dialog.findChild<QDoubleSpinBox *>(
+            QStringLiteral("expectedAmountEdit"));
+        auto *expectedAmountErrorLabel = dialog.findChild<QLabel *>(
+            QStringLiteral("expectedAmountError"));
+        auto *lateRateField = dialog.findChild<QDoubleSpinBox *>(
+            QStringLiteral("lateRateEdit"));
+        auto *lateRateErrorLabel = dialog.findChild<QLabel *>(
+            QStringLiteral("lateRateError"));
+        auto *lateInterestField = dialog.findChild<QDoubleSpinBox *>(
+            QStringLiteral("lateInterestEdit"));
+        auto *lateInterestErrorLabel = dialog.findChild<QLabel *>(
+            QStringLiteral("lateInterestError"));
+        auto *fieldsLayout = dialog.findChild<QGridLayout *>(
+            QStringLiteral("fieldsLayout"));
+        QVERIFY(expectedAmountField && expectedAmountErrorLabel && lateRateField
+                && lateRateErrorLabel && lateInterestField && lateInterestErrorLabel
+                && fieldsLayout);
+        QVERIFY(expectedAmountField->width() >= 90);
+        QVERIFY(lateRateField->width() >= 90);
+        QVERIFY(lateInterestField->width() >= 90);
+        for (int row = 0; row < fieldsLayout->rowCount(); ++row) {
+            QCOMPARE(fieldsLayout->rowMinimumHeight(row), 0);
+            QCOMPARE(fieldsLayout->rowStretch(row), 0);
+        }
+        const auto rowOf = [fieldsLayout](const QWidget *widget) {
+            int row = -1;
+            int column = -1;
+            int rowSpan = 0;
+            int columnSpan = 0;
+            fieldsLayout->getItemPosition(fieldsLayout->indexOf(widget),
+                                          &row, &column, &rowSpan, &columnSpan);
+            return row;
+        };
+        QCOMPARE(rowOf(expectedAmountErrorLabel), rowOf(expectedAmountField) + 1);
+        QCOMPARE(rowOf(lateRateErrorLabel), rowOf(lateRateField) + 1);
+        QCOMPARE(rowOf(lateInterestErrorLabel), rowOf(lateInterestField) + 1);
+        auto *scheduledDateLabel = dialog.findChild<QLabel *>(
             QStringLiteral("scheduledDateLabel"));
+        auto *paidDateLabel = dialog.findChild<QLabel *>(
+            QStringLiteral("paidDateLabel"));
+        QVERIFY(scheduledDateLabel && paidDateLabel);
+        QCOMPARE(rowOf(scheduledDateLabel), rowOf(paidDateLabel));
+        auto *receivedAmount = dialog.findChild<QDoubleSpinBox *>(
+            QStringLiteral("receivedAmountEdit"));
+        auto *receivedAmountError = dialog.findChild<QLabel *>(
+            QStringLiteral("receivedAmountError"));
+        auto *waiveInterest = dialog.findChild<QCheckBox *>(
+            QStringLiteral("waiveInterestCheck"));
+        QVERIFY(receivedAmount && receivedAmountError && waiveInterest);
+        QCOMPARE(receivedAmount->value(), 2625.0);
+        waiveInterest->click();
+        QCOMPARE(receivedAmount->value(), 2500.0);
+        waiveInterest->click();
+        QCOMPARE(receivedAmount->value(), 2625.0);
+        const int waiverIndex = fieldsLayout->indexOf(waiveInterest);
+        QVERIFY(fieldsLayout->itemAt(waiverIndex)->alignment().testFlag(Qt::AlignRight));
+        QCOMPARE(dialog.findChild<QLineEdit *>(QStringLiteral("saleFolioEdit"))->text(),
+                 QStringLiteral("123"));
+        QCOMPARE(dialog.findChild<QLineEdit *>(QStringLiteral("letterEdit"))->text(),
+                 QStringLiteral("4"));
+        QCOMPARE(expectedAmountField->value(), 2500.0);
+        QVERIFY(expectedAmountField->isReadOnly());
+        auto *scheduledDate = dialog.findChild<QDateEdit *>(
+            QStringLiteral("scheduledDateEdit"));
         QVERIFY(scheduledDate);
-        QCOMPARE(scheduledDate->text(), payment.scheduledDate.toString(QStringLiteral("dd/MM/yyyy")));
-        QVERIFY(!dialog.findChild<QDateEdit *>(QStringLiteral("scheduledDateEdit")));
-        auto *paidDate = dialog.findChild<QDateTimeEdit *>(QStringLiteral("paidDateEdit"));
+        QCOMPARE(scheduledDate->date(), payment.scheduledDate);
+        QVERIFY(scheduledDate->isReadOnly());
+        QVERIFY(scheduledDate->minimumWidth() >= 220);
+        QVERIFY(scheduledDate->maximumWidth() > scheduledDate->minimumWidth());
+        auto *paidDate = dialog.findChild<QDateEdit *>(QStringLiteral("paidDateEdit"));
         QVERIFY(paidDate);
-        QCOMPARE(paidDate->minimumDateTime().date(), QDate::currentDate().addMonths(-2));
-        QCOMPARE(paidDate->maximumDateTime().date(), QDate::currentDate());
+        QCOMPARE(paidDate->minimumDate(), QDate::currentDate().addMonths(-3));
+        QCOMPARE(paidDate->maximumDate(), QDate::currentDate());
+        QVERIFY(paidDate->calendarPopup());
+        QVERIFY(paidDate->minimumWidth() >= 220);
+        QVERIFY(paidDate->maximumWidth() > paidDate->minimumWidth());
+        QVERIFY(paidDate->width() >= 220);
+        const auto positionOf = [fieldsLayout](const QWidget *widget) {
+            int row = -1;
+            int column = -1;
+            int rowSpan = 0;
+            int columnSpan = 0;
+            fieldsLayout->getItemPosition(fieldsLayout->indexOf(widget),
+                                          &row, &column, &rowSpan, &columnSpan);
+            return qMakePair(row, column);
+        };
+        QCOMPARE(positionOf(scheduledDateLabel).first,
+                 positionOf(paidDateLabel).first);
+        QCOMPARE(positionOf(scheduledDate).first,
+                 positionOf(scheduledDateLabel).first + 1);
+        QCOMPARE(positionOf(paidDate).first, positionOf(scheduledDate).first);
+        QCOMPARE(positionOf(scheduledDateLabel).second, 0);
+        QCOMPARE(positionOf(paidDateLabel).second, 2);
+        QCOMPARE(positionOf(scheduledDate).second, 0);
+        QCOMPARE(positionOf(paidDate).second, 2);
+        QCOMPARE(positionOf(expectedAmountField).second, 1);
+        QVERIFY(scheduledDate->width() >= 220);
+        QVERIFY(paidDate->width() >= 220);
+        QVERIFY(scheduledDate->geometry().right() <= paidDate->geometry().left());
+        QVERIFY(paidDate->geometry().right() < dialog.width());
+        const QWidget *dateWidgets[] = {
+            scheduledDateLabel, paidDateLabel, scheduledDate, paidDate
+        };
+        for (const QWidget *dateWidget : dateWidgets) {
+            int row = -1;
+            int column = -1;
+            int rowSpan = 0;
+            int columnSpan = 0;
+            fieldsLayout->getItemPosition(fieldsLayout->indexOf(dateWidget),
+                                          &row, &column, &rowSpan, &columnSpan);
+            QCOMPARE(columnSpan, 2);
+        }
 
         auto *accept = dialog.findChild<QPushButton *>(QStringLiteral("acceptPaymentButton"));
-        auto *amount = dialog.findChild<QLineEdit *>(QStringLiteral("paidAmountEdit"));
-        auto *method = dialog.findChild<QLineEdit *>(QStringLiteral("paymentMethodEdit"));
-        auto *lateFee = dialog.findChild<QLineEdit *>(QStringLiteral("lateFeeEdit"));
-        auto *status = dialog.findChild<QComboBox *>(QStringLiteral("paymentStatusCombo"));
-        QVERIFY(accept && amount && method && lateFee && status);
-        QCOMPARE(status->count(), 4);
-        QCOMPARE(status->currentText(), QStringLiteral("Pendiente"));
+        auto *rate = dialog.findChild<QDoubleSpinBox *>(QStringLiteral("lateRateEdit"));
+        auto *lateInterest = dialog.findChild<QDoubleSpinBox *>(
+            QStringLiteral("lateInterestEdit"));
+        auto *paymentType = dialog.findChild<QComboBox *>(
+            QStringLiteral("paymentTypeCombo"));
+        QVERIFY(accept && rate && lateInterest && paymentType);
+        QCOMPARE(paymentType->count(), 2);
+        QCOMPARE(paymentType->currentText(), QStringLiteral("Mensualidad Completa"));
+        QVERIFY(receivedAmount->isEnabled());
+        QVERIFY(receivedAmount->isReadOnly());
+        QCOMPARE(rate->value(), 5.0);
+        QCOMPARE(rate->maximum(), 100.0);
+        QCOMPARE(lateInterest->value(), 125.0);
+        QCOMPARE(lateInterest->maximum(), 2500.0);
+        rate->setValue(7.0);
+        QCOMPARE(lateInterest->value(), 175.0);
+        QCOMPARE(receivedAmount->value(), 2675.0);
+        rate->setValue(5.0);
+        QVERIFY(dialog.findChild<QCheckBox *>(
+                    QStringLiteral("waiveInterestCheck"))->isVisible());
+
+        DialogPayment overLimitDialog(payment, 4, true);
+        auto *overLimitLateInterest = overLimitDialog.findChild<QDoubleSpinBox *>(
+            QStringLiteral("lateInterestEdit"));
+        auto *overLimitAccept = overLimitDialog.findChild<QPushButton *>(
+            QStringLiteral("acceptPaymentButton"));
+        auto *overLimitError = overLimitDialog.findChild<QLabel *>(
+            QStringLiteral("lateInterestError"));
+        QVERIFY(overLimitLateInterest && overLimitAccept && overLimitError);
+        overLimitLateInterest->setMaximum(9999999999.99);
+        overLimitLateInterest->setValue(2532.01);
+        int overLimitSubmissions = 0;
+        connect(&overLimitDialog, &DialogPayment::submitted, &overLimitDialog,
+                [&overLimitSubmissions] {
+                    ++overLimitSubmissions;
+                });
+        overLimitAccept->click();
+        QCOMPARE(overLimitSubmissions, 0);
+        QCOMPARE(overLimitError->text(),
+                 QStringLiteral("Los intereses tardíos no pueden superar el 100% del pago esperado."));
 
         application::CommercialPaymentDto submittedPayment;
         int submissions = 0;
-        connect(&dialog, &AddPaymentDialog::submitted, &dialog,
+        connect(&dialog, &DialogPayment::submitted, &dialog,
                 [&submittedPayment, &submissions](
                     const application::CommercialPaymentDto &value) {
                     submittedPayment = value;
                     ++submissions;
                 });
+        paymentType->setCurrentText(QStringLiteral("Mensualidad Parcial"));
+        QVERIFY(receivedAmount->isEnabled());
+        QVERIFY(!receivedAmount->isReadOnly());
+        receivedAmount->setValue(0.0);
         accept->click();
-        QVERIFY(!dialog.findChild<QLabel *>(QStringLiteral("paidAmountError"))->isHidden());
-        QVERIFY(!dialog.findChild<QLabel *>(QStringLiteral("paymentMethodError"))->isHidden());
-        QCOMPARE(submissions, 0);
 
-        amount->setText(QStringLiteral("1250.755"));
-        QVERIFY(!amount->hasAcceptableInput());
-        amount->setText(QStringLiteral("1250.75"));
-        lateFee->setText(QStringLiteral("15.25"));
-        method->setText(QStringLiteral("Transferencia"));
-        status->setCurrentText(QStringLiteral("Parcial"));
-        dialog.findChild<QLineEdit *>(QStringLiteral("referenceNumberEdit"))
-            ->setText(QStringLiteral("REF-123"));
-        dialog.findChild<QPlainTextEdit *>(QStringLiteral("paymentNotesEdit"))
-            ->setPlainText(QStringLiteral("Pago de prueba"));
+        QCOMPARE(submissions, 0);
+        QVERIFY(!receivedAmountError->text().isEmpty());
+        receivedAmount->setValue(2600.0);
+        accept->click();
+
+        QCOMPARE(submissions, 0);
+        QCOMPARE(receivedAmountError->text(),
+                 QStringLiteral("El monto recibido no puede ser mayor al pago esperado."));
+        receivedAmount->setValue(2500.0);
+        QTemporaryDir receiptDirectory;
+        QVERIFY(receiptDirectory.isValid());
+        const QString receiptPath =
+            receiptDirectory.filePath(QStringLiteral("partial-payment.pdf"));
+        schedulePaymentReceiptSave(receiptPath);
         accept->click();
 
         QCOMPARE(submissions, 1);
+        QVERIFY(QFileInfo::exists(receiptPath));
         QCOMPARE(submittedPayment.folio, 550);
         QCOMPARE(submittedPayment.saleFolio, 123);
         QCOMPARE(submittedPayment.installmentNumber, 4);
-        QCOMPARE(submittedPayment.paidAmount, 1250.75);
-        QCOMPARE(submittedPayment.lateFee, 15.25);
-        QCOMPARE(submittedPayment.paymentMethod, QStringLiteral("Transferencia"));
+        QCOMPARE(submittedPayment.paidAmount, 2500.0);
+        QCOMPARE(submittedPayment.lateFee, 125.0);
+        QVERIFY(submittedPayment.isPartial);
         QCOMPARE(submittedPayment.status, QStringLiteral("Parcial"));
-        QCOMPARE(submittedPayment.referenceNumber, QStringLiteral("REF-123"));
-        QCOMPARE(submittedPayment.notes, QStringLiteral("Pago de prueba"));
+        QCOMPARE(submittedPayment.interestAllocation, 200.0);
+        QCOMPARE(submittedPayment.notes,
+                 QStringLiteral("Intereses adicionales por pago tardio: %1")
+                     .arg(QLocale(QLocale::Spanish, QLocale::Mexico)
+                              .toCurrencyString(125.0, QStringLiteral("$"), 2)));
+        QCOMPARE(submittedPayment.paymentMethod, QStringLiteral("Efectivo"));
+        QVERIFY(submittedPayment.referenceNumber.isEmpty());
         QVERIFY(!accept->isEnabled());
+
+        FakeCommercialReader reader;
+        application::CommercialService service(reader, reader);
+        const auto saved = service.recordPayment(
+            submittedPayment, domain::UserRole::Admin);
+        QVERIFY(saved.ok);
+        QCOMPARE(reader.paymentWrites, 1);
+        QCOMPARE(reader.lastRecordedPayment.paymentMethod, QStringLiteral("Efectivo"));
+        QCOMPARE(reader.lastRecordedPayment.folio, 550);
+        QCOMPARE(reader.lastRecordedPayment.saleFolio, 123);
+        QCOMPARE(reader.lastRecordedPayment.installmentNumber, 4);
     }
 
-    void addPaymentButtonLoadsAndSavesTheNextUnpaidPayment()
+    void dialogPaymentEnablesReferenceOnlyForTransfers()
+    {
+        application::CommercialPaymentDto payment;
+        payment.folio = 550;
+        payment.saleFolio = 123;
+        payment.installmentNumber = 4;
+        payment.scheduledDate = QDate::currentDate();
+        payment.expectedAmount = 2500.0;
+        payment.capitalAllocation = 2300.0;
+        payment.interestAllocation = 200.0;
+        payment.paymentMethod = QStringLiteral("Transferencia");
+
+        DialogPayment dialog(payment, 4, false);
+        auto *method = dialog.findChild<QComboBox *>(
+            QStringLiteral("paymentMethodCombo"));
+        auto *reference = dialog.findChild<QLineEdit *>(
+            QStringLiteral("referenceNumberEdit"));
+        auto *referenceLabel = dialog.findChild<QLabel *>(
+            QStringLiteral("referenceNumberLabel"));
+        QVERIFY(method && reference && referenceLabel);
+        QCOMPARE(method->count(), 2);
+        QCOMPARE(method->itemText(0), QStringLiteral("Efectivo"));
+        QCOMPARE(method->itemText(1), QStringLiteral("Transferencia"));
+        QCOMPARE(method->currentText(), QStringLiteral("Efectivo"));
+        QVERIFY(!reference->isEnabled());
+        QVERIFY(reference->isHidden());
+        QVERIFY(referenceLabel->isHidden());
+
+        method->setCurrentText(QStringLiteral("Transferencia"));
+        QVERIFY(reference->isEnabled());
+        QVERIFY(!reference->isHidden());
+        QVERIFY(!referenceLabel->isHidden());
+        dialog.findChild<QDoubleSpinBox *>(QStringLiteral("receivedAmountEdit"))
+            ->setValue(2500.0);
+
+        application::CommercialPaymentDto submittedPayment;
+        int submissions = 0;
+        connect(&dialog, &DialogPayment::submitted, &dialog,
+                [&submittedPayment, &submissions](
+                    const application::CommercialPaymentDto &value) {
+                    submittedPayment = value;
+                    ++submissions;
+                });
+        auto *saveButton = dialog.findChild<QPushButton *>(
+            QStringLiteral("acceptPaymentButton"));
+        auto *saveError = dialog.findChild<QLabel *>(QStringLiteral("saveErrorLabel"));
+        QVERIFY(saveButton && saveError);
+        saveButton->click();
+        QCOMPARE(submissions, 0);
+        QCOMPARE(saveError->text(),
+                 QStringLiteral("Ingresa el número de referencia para pagos por transferencia."));
+
+        reference->setText(QStringLiteral("TRX-12345"));
+        QTemporaryDir receiptDirectory;
+        QVERIFY(receiptDirectory.isValid());
+        schedulePaymentReceiptSave(
+            receiptDirectory.filePath(QStringLiteral("transfer-payment.pdf")));
+        saveButton->click();
+        QCOMPARE(submissions, 1);
+        QCOMPARE(submittedPayment.paymentMethod, QStringLiteral("Transferencia"));
+        QCOMPARE(submittedPayment.referenceNumber, QStringLiteral("TRX-12345"));
+
+        method->setCurrentText(QStringLiteral("Efectivo"));
+        QVERIFY(!reference->isEnabled());
+        QVERIFY(reference->isHidden());
+        QVERIFY(referenceLabel->isHidden());
+    }
+
+    void dialogPaymentExpectedAmountKeepsCents()
+    {
+        application::CommercialPaymentDto payment;
+        payment.folio = 550;
+        payment.saleFolio = 123;
+        payment.installmentNumber = 4;
+        payment.scheduledDate = QDate::currentDate();
+        payment.expectedAmount = 1300.09;
+        payment.capitalAllocation = 1234.56;
+        payment.interestAllocation = 12.34;
+
+        DialogPayment dialog(payment, 4, false);
+        auto *expectedAmount = dialog.findChild<QDoubleSpinBox *>(
+            QStringLiteral("expectedAmountEdit"));
+        auto *receivedAmount = dialog.findChild<QDoubleSpinBox *>(
+            QStringLiteral("receivedAmountEdit"));
+        QVERIFY(expectedAmount && receivedAmount);
+        QCOMPARE(expectedAmount->decimals(), 2);
+        QCOMPARE(expectedAmount->value(), 1300.09);
+        QVERIFY(expectedAmount->text().endsWith(QStringLiteral(".09")));
+        QCOMPARE(receivedAmount->value(), 1300.09);
+        QVERIFY(receivedAmount->text().endsWith(QStringLiteral(".09")));
+        QVERIFY(receivedAmount->isReadOnly());
+
+        dialog.findChild<QComboBox *>(QStringLiteral("paymentTypeCombo"))
+            ->setCurrentIndex(1);
+        QVERIFY(!receivedAmount->isReadOnly());
+        QCOMPARE(receivedAmount->value(), 0.0);
+    }
+
+    void dialogPaymentLateFeeSectionOnlyShowsAfterScheduledDate()
+    {
+        application::CommercialPaymentDto payment;
+        payment.folio = 550;
+        payment.saleFolio = 123;
+        payment.installmentNumber = 4;
+        payment.scheduledDate = QDate::currentDate().addDays(-1);
+        payment.expectedAmount = 2500.0;
+        payment.capitalAllocation = 2300.0;
+        payment.interestAllocation = 200.0;
+
+        DialogPayment dialog(payment, 4, true);
+        auto *paidDate = dialog.findChild<QDateEdit *>(
+            QStringLiteral("paidDateEdit"));
+        auto *lateRateLabel = dialog.findChild<QLabel *>(
+            QStringLiteral("lateRateLabel"));
+        auto *lateRate = dialog.findChild<QDoubleSpinBox *>(
+            QStringLiteral("lateRateEdit"));
+        auto *lateInterestLabel = dialog.findChild<QLabel *>(
+            QStringLiteral("lateInterestLabel"));
+        auto *lateInterest = dialog.findChild<QDoubleSpinBox *>(
+            QStringLiteral("lateInterestEdit"));
+        auto *waiveInterest = dialog.findChild<QCheckBox *>(
+            QStringLiteral("waiveInterestCheck"));
+        QVERIFY(paidDate && lateRateLabel && lateRate && lateInterestLabel
+                && lateInterest && waiveInterest);
+        QVERIFY(paidDate->calendarPopup());
+        QVERIFY(!lateRateLabel->isHidden());
+        QVERIFY(!lateRate->isHidden());
+        QVERIFY(!lateInterestLabel->isHidden());
+        QVERIFY(!lateInterest->isHidden());
+        QVERIFY(!waiveInterest->isHidden());
+        QCOMPARE(dialog.findChild<QDoubleSpinBox *>(
+                     QStringLiteral("receivedAmountEdit"))->value(),
+                 2625.0);
+
+        paidDate->setDate(payment.scheduledDate);
+        QVERIFY(lateRateLabel->isHidden());
+        QVERIFY(waiveInterest->isHidden());
+        QCOMPARE(dialog.findChild<QDoubleSpinBox *>(
+                     QStringLiteral("receivedAmountEdit"))->value(),
+                 2500.0);
+        paidDate->setDate(payment.scheduledDate.addDays(-1));
+        QVERIFY(lateRateLabel->isHidden());
+        QCOMPARE(dialog.findChild<QDoubleSpinBox *>(
+                     QStringLiteral("receivedAmountEdit"))->value(),
+                 2500.0);
+
+        application::CommercialPaymentDto futurePayment = payment;
+        futurePayment.scheduledDate = QDate::currentDate().addDays(1);
+        DialogPayment earlyDialog(futurePayment, 4, true);
+        auto *earlyPaidDate = earlyDialog.findChild<QDateEdit *>(
+            QStringLiteral("paidDateEdit"));
+        auto *earlyReceivedAmount = earlyDialog.findChild<QDoubleSpinBox *>(
+            QStringLiteral("receivedAmountEdit"));
+        auto *earlyPaymentType = earlyDialog.findChild<QComboBox *>(
+            QStringLiteral("paymentTypeCombo"));
+        QVERIFY(earlyPaidDate && earlyReceivedAmount && earlyPaymentType);
+        QVERIFY(earlyPaidDate->date() < futurePayment.scheduledDate);
+        QCOMPARE(earlyReceivedAmount->value(), 2500.0);
+        QVERIFY(earlyReceivedAmount->isReadOnly());
+        earlyPaymentType->setCurrentIndex(1);
+        QVERIFY(earlyReceivedAmount->isEnabled());
+        QVERIFY(!earlyReceivedAmount->isReadOnly());
+        QCOMPARE(earlyReceivedAmount->value(), 0.0);
+
+        DialogPayment sellerDialog(payment, 4, false);
+        QVERIFY(!sellerDialog.findChild<QLabel *>(
+                     QStringLiteral("lateRateLabel"))->isHidden());
+        QVERIFY(!sellerDialog.findChild<QLabel *>(
+                     QStringLiteral("lateInterestLabel"))->isHidden());
+        QVERIFY(sellerDialog.findChild<QCheckBox *>(
+                    QStringLiteral("waiveInterestCheck"))->isHidden());
+    }
+
+    void partialPaymentAmountIsUnchangedWhenPaidDateChanges()
+    {
+        application::CommercialPaymentDto payment;
+        payment.folio = 550;
+        payment.saleFolio = 123;
+        payment.installmentNumber = 4;
+        payment.scheduledDate = QDate::currentDate().addDays(-1);
+        payment.expectedAmount = 2500.0;
+        payment.capitalAllocation = 2300.0;
+        payment.interestAllocation = 200.0;
+        payment.isPartial = true;
+
+        DialogPayment dialog(payment, 4, true);
+        auto *paidDate = dialog.findChild<QDateEdit *>(
+            QStringLiteral("paidDateEdit"));
+        auto *receivedAmount = dialog.findChild<QDoubleSpinBox *>(
+            QStringLiteral("receivedAmountEdit"));
+        QVERIFY(paidDate && receivedAmount);
+        QCOMPARE(receivedAmount->value(), 0.0);
+
+        receivedAmount->setValue(1234.56);
+        paidDate->setDate(payment.scheduledDate);
+        QCOMPARE(receivedAmount->value(), 1234.56);
+        paidDate->setDate(payment.scheduledDate.addDays(-1));
+        QCOMPARE(receivedAmount->value(), 1234.56);
+    }
+
+    void addPaymentButtonShowsPendingDialog()
     {
         application::CommercialSaleDetailsDto details;
         details.folio = 123;
-        application::CommercialPaymentDto unpaid;
-        unpaid.folio = 923;
-        unpaid.saleFolio = details.folio;
-        unpaid.installmentNumber = 5;
-        unpaid.scheduledDate = QDate::currentDate().addDays(15);
-        unpaid.expectedAmount = 1800.0;
-
-        FakeCommercialReader reader;
-        reader.details = details;
-        reader.nextPayment.payment = unpaid;
-        reader.nextPayment.found = true;
-        application::CommercialService service(reader, reader);
-        InlineTaskRunner runner;
         SaleDetails view(domain::UserRole::Admin);
-        presentation::CommercialSaleDetailsPresenter presenter(
-            view, service, runner, details.folio, domain::UserRole::Admin);
-        view.bind(presenter);
-        presenter.load();
-
-        QTimer::singleShot(0, &view, [&view] {
-            auto *dialog = view.findChild<AddPaymentDialog *>(
-                QStringLiteral("addPaymentDialog"));
+        view.showSaleDetails(details);
+        auto *addButton = view.findChild<QPushButton *>(QStringLiteral("addPaymentButton"));
+        QVERIFY(addButton);
+        QCOMPARE(addButton->text(), QStringLiteral("Agregar Pago Extraordinario"));
+        bool pendingDialogShown = false;
+        QTimer::singleShot(0, &view, [&pendingDialogShown] {
+            auto *dialog = qobject_cast<QDialog *>(QApplication::activeModalWidget());
             QVERIFY(dialog);
-            dialog->findChild<QLineEdit *>(QStringLiteral("paidAmountEdit"))
-                ->setText(QStringLiteral("1700.00"));
-            dialog->findChild<QLineEdit *>(QStringLiteral("paymentMethodEdit"))
-                ->setText(QStringLiteral("Efectivo"));
-            dialog->findChild<QComboBox *>(QStringLiteral("paymentStatusCombo"))
-                ->setCurrentText(QStringLiteral("Pagado"));
-            dialog->findChild<QPushButton *>(QStringLiteral("acceptPaymentButton"))->click();
+            QCOMPARE(dialog->windowTitle(),
+                     QStringLiteral("Agregar Pago Extraordinario"));
+            QCOMPARE(dialog->findChild<QLabel *>()->text(),
+                     QStringLiteral("Funcionalidad pendiente."));
+            pendingDialogShown = true;
+            dialog->accept();
         });
-
         view.findChild<QPushButton *>(QStringLiteral("addPaymentButton"))->click();
+        QVERIFY(pendingDialogShown);
+    }
 
-        QCOMPARE(reader.nextPaymentReads, 1);
-        QCOMPARE(reader.paymentWrites, 1);
-        QCOMPARE(reader.lastRecordedPayment.folio, unpaid.folio);
-        QCOMPARE(reader.lastRecordedPayment.saleFolio, details.folio);
-        QCOMPARE(reader.lastRecordedPayment.installmentNumber, unpaid.installmentNumber);
-        QCOMPARE(reader.lastRecordedPayment.paidAmount, 1700.0);
-        QCOMPARE(reader.lastRecordedPayment.paymentMethod, QStringLiteral("Efectivo"));
-        QCOMPARE(reader.lastRecordedPayment.status, QStringLiteral("Pagado"));
+    void doubleClickingPaymentRowOpensPaymentDialogOrWarnsIfPaid()
+    {
+        application::CommercialSaleDetailsDto details;
+        details.folio = 123;
+        application::CommercialPaymentDto pendingPayment;
+        pendingPayment.folio = 1233;
+        pendingPayment.saleFolio = details.folio;
+        pendingPayment.installmentNumber = 3;
+        pendingPayment.scheduledDate = QDate(2026, 3, 1);
+        pendingPayment.expectedAmount = 27500.0;
+        pendingPayment.capitalAllocation = 25000.0;
+        pendingPayment.interestAllocation = 2500.0;
+        details.payments << pendingPayment;
+
+        application::CommercialPaymentDto paidPayment = pendingPayment;
+        paidPayment.folio = 1234;
+        paidPayment.installmentNumber = 4;
+        paidPayment.scheduledDate = QDate(2026, 4, 1);
+        paidPayment.paidDate = QDate(2026, 4, 2);
+        details.payments << paidPayment;
+
+        SaleDetails view(domain::UserRole::Admin);
+        view.showSaleDetails(details);
+        auto *table = view.findChild<QTableWidget *>(QStringLiteral("paymentsTable"));
+        QVERIFY(table);
+        QCOMPARE(table->horizontalHeaderItem(5)->text(),
+                 QStringLiteral("Cobro Realizado"));
+
+        bool pendingDialogShown = false;
+        bool paymentSubmitted = false;
+        application::CommercialPaymentDto submittedPayment;
+        QTimer::singleShot(0, &view, [&view, &pendingDialogShown, &paymentSubmitted,
+                                      &submittedPayment] {
+            auto *dialog = view.findChild<DialogPayment *>(
+                QStringLiteral("dialogPayment"));
+            QVERIFY(dialog);
+            connect(dialog, &DialogPayment::submitted, &view,
+                    [&paymentSubmitted, &submittedPayment, dialog](
+                        const application::CommercialPaymentDto &payment) {
+                        paymentSubmitted = true;
+                        submittedPayment = payment;
+                        dialog->finishSave();
+                    });
+            QCOMPARE(dialog->findChild<QLineEdit *>(
+                         QStringLiteral("letterEdit"))->text(),
+                     QStringLiteral("1"));
+            QCOMPARE(dialog->findChild<QDateEdit *>(
+                         QStringLiteral("scheduledDateEdit"))->date(),
+                     QDate(2026, 3, 1));
+            QCOMPARE(dialog->findChild<QDoubleSpinBox *>(
+                         QStringLiteral("expectedAmountEdit"))->value(),
+                     27500.0);
+            QCOMPARE(dialog->findChild<QLineEdit *>(
+                         QStringLiteral("letterEdit"))->text(),
+                     QStringLiteral("1"));
+            QCOMPARE(dialog->findChild<QLineEdit *>(
+                         QStringLiteral("saleFolioEdit"))->text(),
+                     QStringLiteral("123"));
+            QVERIFY(dialog->findChild<QDoubleSpinBox *>(
+                        QStringLiteral("receivedAmountEdit"))->isReadOnly());
+            pendingDialogShown = true;
+            QTemporaryDir receiptDirectory;
+            QVERIFY(receiptDirectory.isValid());
+            schedulePaymentReceiptSave(receiptDirectory.filePath(
+                QStringLiteral("double-click-payment-receipt.pdf")));
+            dialog->findChild<QPushButton *>(
+                QStringLiteral("acceptPaymentButton"))->click();
+        });
+        emit table->itemDoubleClicked(table->item(0, 0));
+        QVERIFY(pendingDialogShown);
+        QVERIFY(paymentSubmitted);
+        QCOMPARE(submittedPayment.folio, 1233);
+        QCOMPARE(submittedPayment.saleFolio, 123);
+        QCOMPARE(submittedPayment.installmentNumber, 1);
+        QCOMPARE(submittedPayment.expectedAmount, 27500.0);
+        QCOMPARE(submittedPayment.capitalAllocation, 25000.0);
+
+        bool paidWarningShown = false;
+        QTimer::singleShot(0, &view, [&paidWarningShown] {
+            auto *warning = qobject_cast<QMessageBox *>(QApplication::activeModalWidget());
+            QVERIFY(warning);
+            QCOMPARE(warning->text(),
+                     QStringLiteral("El pago de esa mensualidad ya fue cubierto."));
+            paidWarningShown = true;
+            warning->accept();
+        });
+        emit table->itemDoubleClicked(table->item(1, 0));
+        QVERIFY(paidWarningShown);
     }
 
     void paymentServiceRejectsInvalidAmountsBeforePersistence()
@@ -265,22 +779,247 @@ private slots:
         payment.status = QStringLiteral("Pagado");
         payment.paidAmount = 0.0;
 
-        const auto zeroAmount = service.recordPayment(payment);
+        const auto zeroAmount = service.recordPayment(payment, domain::UserRole::Admin);
         QVERIFY(!zeroAmount.ok);
         QVERIFY(!zeroAmount.errorMessage.isEmpty());
         QCOMPARE(reader.paymentWrites, 0);
 
         payment.paidAmount = 100.0;
         payment.lateFee = -0.01;
-        const auto negativeLateFee = service.recordPayment(payment);
+        const auto negativeLateFee = service.recordPayment(payment, domain::UserRole::Admin);
         QVERIFY(!negativeLateFee.ok);
         QCOMPARE(reader.paymentWrites, 0);
 
         payment.lateFee = 0.0;
         payment.paidAmount = 100.001;
-        const auto excessiveDecimals = service.recordPayment(payment);
+        const auto excessiveDecimals = service.recordPayment(payment, domain::UserRole::Admin);
         QVERIFY(!excessiveDecimals.ok);
         QCOMPARE(reader.paymentWrites, 0);
+    }
+
+    void cancellingPaymentConfirmationDoesNotSubmit()
+    {
+        application::CommercialPaymentDto payment;
+        payment.folio = 550;
+        payment.saleFolio = 123;
+        payment.installmentNumber = 4;
+        payment.scheduledDate = QDate::currentDate();
+        payment.expectedAmount = 2500.0;
+        payment.capitalAllocation = 2300.0;
+        payment.interestAllocation = 200.0;
+
+        DialogPayment dialog(payment, 4, false);
+        int submissions = 0;
+        connect(&dialog, &DialogPayment::submitted, &dialog,
+                [&submissions] { ++submissions; });
+        schedulePaymentReceiptSave(QString(), false);
+        dialog.findChild<QPushButton *>(QStringLiteral("acceptPaymentButton"))->click();
+
+        QCOMPARE(submissions, 0);
+        QVERIFY(dialog.findChild<QPushButton *>(
+                    QStringLiteral("acceptPaymentButton"))->isEnabled());
+    }
+
+    void dialogPaymentStoresCompleteNoteWithoutChangingInterestAllocation()
+    {
+        application::CommercialPaymentDto payment;
+        payment.folio = 550;
+        payment.saleFolio = 123;
+        payment.installmentNumber = 4;
+        payment.scheduledDate = QDate::currentDate().addDays(1);
+        payment.expectedAmount = 2500.0;
+        payment.capitalAllocation = 2300.0;
+        payment.interestAllocation = 200.0;
+
+        DialogPayment dialog(payment, 4, false);
+        application::CommercialPaymentDto submittedPayment;
+        connect(&dialog, &DialogPayment::submitted, &dialog,
+                [&submittedPayment](const application::CommercialPaymentDto &value) {
+                    submittedPayment = value;
+                });
+        QTemporaryDir receiptDirectory;
+        QVERIFY(receiptDirectory.isValid());
+        schedulePaymentReceiptSave(
+            receiptDirectory.filePath(QStringLiteral("complete-payment.pdf")));
+        dialog.findChild<QPushButton *>(QStringLiteral("acceptPaymentButton"))->click();
+
+        QCOMPARE(submittedPayment.status, QStringLiteral("Pagado"));
+        QCOMPARE(submittedPayment.notes, QStringLiteral("Pago completo"));
+        QCOMPARE(submittedPayment.interestAllocation, 200.0);
+    }
+
+    void dialogPaymentStoresPartialNoteForEarlyPayment()
+    {
+        application::CommercialPaymentDto payment;
+        payment.folio = 550;
+        payment.saleFolio = 123;
+        payment.installmentNumber = 4;
+        payment.scheduledDate = QDate::currentDate().addDays(1);
+        payment.expectedAmount = 14000.0;
+        payment.capitalAllocation = 10500.0;
+        payment.interestAllocation = 3500.0;
+        payment.remainingBalance = 89500.0;
+
+        DialogPayment dialog(payment, 4, false);
+        auto *paymentType = dialog.findChild<QComboBox *>(
+            QStringLiteral("paymentTypeCombo"));
+        auto *receivedAmount = dialog.findChild<QDoubleSpinBox *>(
+            QStringLiteral("receivedAmountEdit"));
+        QVERIFY(paymentType && receivedAmount);
+        paymentType->setCurrentIndex(1);
+        receivedAmount->setValue(5000.0);
+
+        application::CommercialPaymentDto submittedPayment;
+        connect(&dialog, &DialogPayment::submitted, &dialog,
+                [&submittedPayment](const application::CommercialPaymentDto &value) {
+                    submittedPayment = value;
+                });
+        QTemporaryDir receiptDirectory;
+        QVERIFY(receiptDirectory.isValid());
+        schedulePaymentReceiptSave(
+            receiptDirectory.filePath(QStringLiteral("partial-early-payment.pdf")));
+        dialog.findChild<QPushButton *>(QStringLiteral("acceptPaymentButton"))->click();
+
+        QVERIFY(submittedPayment.isPartial);
+        QCOMPARE(submittedPayment.notes, QStringLiteral("Pago parcial"));
+        QCOMPARE(submittedPayment.capitalAllocation, 3750.0);
+        QCOMPARE(submittedPayment.interestAllocation, 1250.0);
+        QCOMPARE(submittedPayment.remainingBalance, 96250.0);
+    }
+
+    void latePartialPaymentKeepsExistingAllocations()
+    {
+        application::CommercialPaymentDto payment;
+        payment.folio = 550;
+        payment.saleFolio = 123;
+        payment.installmentNumber = 4;
+        payment.scheduledDate = QDate::currentDate().addDays(-1);
+        payment.expectedAmount = 14000.0;
+        payment.capitalAllocation = 10500.0;
+        payment.interestAllocation = 3500.0;
+        payment.remainingBalance = 89500.0;
+
+        DialogPayment dialog(payment, 4, false);
+        dialog.findChild<QComboBox *>(QStringLiteral("paymentTypeCombo"))
+            ->setCurrentIndex(1);
+        dialog.findChild<QDoubleSpinBox *>(QStringLiteral("receivedAmountEdit"))
+            ->setValue(5000.0);
+
+        application::CommercialPaymentDto submittedPayment;
+        connect(&dialog, &DialogPayment::submitted, &dialog,
+                [&submittedPayment](const application::CommercialPaymentDto &value) {
+                    submittedPayment = value;
+                });
+        QTemporaryDir receiptDirectory;
+        QVERIFY(receiptDirectory.isValid());
+        schedulePaymentReceiptSave(
+            receiptDirectory.filePath(QStringLiteral("partial-late-payment.pdf")));
+        dialog.findChild<QPushButton *>(QStringLiteral("acceptPaymentButton"))->click();
+
+        QCOMPARE(submittedPayment.status, QStringLiteral("Parcial"));
+        QCOMPARE(submittedPayment.capitalAllocation, 10500.0);
+        QCOMPARE(submittedPayment.interestAllocation, 3500.0);
+        QCOMPARE(submittedPayment.remainingBalance, 89500.0);
+    }
+
+    void partialPaymentWaiverTogglePreservesReceivedAmount()
+    {
+        application::CommercialPaymentDto payment;
+        payment.folio = 550;
+        payment.saleFolio = 123;
+        payment.installmentNumber = 4;
+        payment.scheduledDate = QDate::currentDate().addDays(-1);
+        payment.expectedAmount = 2500.0;
+        payment.capitalAllocation = 2300.0;
+        payment.interestAllocation = 200.0;
+
+        DialogPayment dialog(payment, 4, true);
+        auto *paymentType = dialog.findChild<QComboBox *>(
+            QStringLiteral("paymentTypeCombo"));
+        auto *receivedAmount = dialog.findChild<QDoubleSpinBox *>(
+            QStringLiteral("receivedAmountEdit"));
+        auto *waiveInterest = dialog.findChild<QCheckBox *>(
+            QStringLiteral("waiveInterestCheck"));
+        QVERIFY(paymentType && receivedAmount && waiveInterest);
+
+        paymentType->setCurrentIndex(1);
+        receivedAmount->setValue(1234.56);
+        waiveInterest->setChecked(true);
+        QCOMPARE(receivedAmount->value(), 1234.56);
+        waiveInterest->setChecked(false);
+        QCOMPARE(receivedAmount->value(), 1234.56);
+    }
+
+    void dialogPaymentWaivesLateInterestAndStoresNote()
+    {
+        application::CommercialPaymentDto payment;
+        payment.folio = 550;
+        payment.saleFolio = 123;
+        payment.installmentNumber = 4;
+        payment.scheduledDate = QDate::currentDate().addDays(-1);
+        payment.expectedAmount = 2500.0;
+        payment.capitalAllocation = 2300.0;
+        payment.interestAllocation = 200.0;
+        payment.notes = QStringLiteral("Nota existente");
+
+        DialogPayment dialog(payment, 4, true);
+        dialog.show();
+        auto *waive = dialog.findChild<QCheckBox *>(
+            QStringLiteral("waiveInterestCheck"));
+        QVERIFY(waive && waive->isVisible());
+        waive->click();
+        QVERIFY(dialog.findChild<QDoubleSpinBox *>(
+                    QStringLiteral("lateRateEdit"))->isVisible());
+        dialog.findChild<QDoubleSpinBox *>(QStringLiteral("receivedAmountEdit"))
+            ->setValue(2500.0);
+
+        application::CommercialPaymentDto submittedPayment;
+        connect(&dialog, &DialogPayment::submitted, &dialog,
+                [&submittedPayment](const application::CommercialPaymentDto &value) {
+                    submittedPayment = value;
+                });
+        QTemporaryDir receiptDirectory;
+        QVERIFY(receiptDirectory.isValid());
+        schedulePaymentReceiptSave(
+            receiptDirectory.filePath(QStringLiteral("waived-payment.pdf")));
+        dialog.findChild<QPushButton *>(QStringLiteral("acceptPaymentButton"))->click();
+        QVERIFY(submittedPayment.waived);
+        QCOMPARE(submittedPayment.lateFee, 0.0);
+        QCOMPARE(submittedPayment.paidAmount, 2500.0);
+        QCOMPARE(submittedPayment.notes,
+                 QStringLiteral("Intereses adicionales condonados por pago tardio: %1")
+                     .arg(QLocale(QLocale::Spanish, QLocale::Mexico)
+                              .toCurrencyString(125.0, QStringLiteral("$"), 2)));
+        QCOMPARE(submittedPayment.interestAllocation, 200.0);
+    }
+
+    void dialogPaymentCancelRequiresConfirmationWithoutSaving()
+    {
+        application::CommercialPaymentDto payment;
+        payment.folio = 550;
+        payment.saleFolio = 123;
+        payment.installmentNumber = 4;
+        payment.scheduledDate = QDate::currentDate();
+        payment.expectedAmount = 2500.0;
+        payment.capitalAllocation = 2300.0;
+        payment.interestAllocation = 200.0;
+        payment.notes = QStringLiteral("Notas previas");
+
+        DialogPayment dialog(payment, 1, false);
+        bool submitted = false;
+        connect(&dialog, &DialogPayment::submitted, &dialog,
+                [&submitted] { submitted = true; });
+        QTimer::singleShot(0, &dialog, [] {
+            auto *confirmation =
+                qobject_cast<QMessageBox *>(QApplication::activeModalWidget());
+            QVERIFY(confirmation);
+            confirmation->buttons().first()->click();
+        });
+        dialog.findChild<QPushButton *>(QStringLiteral("cancelPaymentButton"))->click();
+        QCOMPARE(dialog.result(), static_cast<int>(QDialog::Rejected));
+        QVERIFY(!submitted);
+        QVERIFY(dialog.findChild<QCheckBox *>(
+                    QStringLiteral("waiveInterestCheck"))->isHidden());
     }
 
     void loadsSalesIntoTheRequestedColumns()
@@ -340,6 +1079,10 @@ private slots:
         auto *salesTab = view.findChild<QPushButton *>(QStringLiteral("salesTab"));
         QVERIFY(table && search && newSale && paymentType && paymentLabel
                 && collectionsTab && salesTab);
+        QVERIFY(qobject_cast<OutlineButton *>(newSale));
+        QCOMPARE(newSale->property("title").toString(), QStringLiteral("Nueva Venta"));
+        QCOMPARE(qobject_cast<OutlineButton *>(newSale)->leadingIcon(),
+                 QStringLiteral(":/icons/plus.png"));
 
         collectionsTab->click();
         QVERIFY(reader.lastFilter.collectionsMode);
@@ -661,23 +1404,53 @@ private slots:
         payment.folio = 1232;
         payment.saleFolio = 123;
         payment.installmentNumber = 2;
+        payment.status = QStringLiteral("Pagado");
         payment.paymentMethod = QStringLiteral("Efectivo");
         payment.scheduledDate = QDate(2026, 2, 1);
         payment.paidDate = QDate(2026, 2, 3);
+        payment.expectedAmount = 27500.0;
         payment.paidAmount = 27500.0;
         payment.capitalAllocation = 25000.0;
         payment.interestAllocation = 2500.0;
+        payment.lateFee = 126.6;
         payment.remainingBalance = 137500.0;
         payment.waived = true;
         payment.notes = QStringLiteral("Pago recibido");
-        details.payments << payment;
         application::CommercialPaymentDto pendingPayment;
         pendingPayment.folio = 1233;
         pendingPayment.saleFolio = 123;
         pendingPayment.installmentNumber = 3;
-        pendingPayment.scheduledDate = QDate(2026, 3, 1);
+        pendingPayment.status = QStringLiteral("Pendiente");
+        pendingPayment.scheduledDate = QDate::currentDate().addDays(-1);
         pendingPayment.expectedAmount = 27500.0;
         details.payments << pendingPayment;
+        details.payments << payment;
+        application::CommercialPaymentDto nextYearPayment;
+        nextYearPayment.folio = 1234;
+        nextYearPayment.saleFolio = 123;
+        nextYearPayment.installmentNumber = 4;
+        nextYearPayment.status = QStringLiteral("Pendiente");
+        nextYearPayment.scheduledDate = QDate::currentDate().addDays(1);
+        nextYearPayment.notes = QStringLiteral("Cuota siguiente");
+        details.payments << nextYearPayment;
+        application::CommercialPaymentDto partialPayment;
+        partialPayment.folio = 1235;
+        partialPayment.saleFolio = 123;
+        partialPayment.installmentNumber = 5;
+        partialPayment.status = QStringLiteral("Parcial");
+        partialPayment.scheduledDate = QDate::currentDate().addDays(2);
+        partialPayment.paidDate = QDate::currentDate();
+        partialPayment.expectedAmount = 14000.0;
+        partialPayment.paidAmount = 5000.0;
+        partialPayment.isPartial = true;
+        details.payments << partialPayment;
+        application::CommercialPaymentDto remainderPayment;
+        remainderPayment.folio = 1236;
+        remainderPayment.saleFolio = 123;
+        remainderPayment.status = QStringLiteral("Pendiente");
+        remainderPayment.scheduledDate = partialPayment.scheduledDate;
+        remainderPayment.expectedAmount = 9000.0;
+        details.payments << remainderPayment;
 
         FakeCommercialReader reader;
         reader.details = details;
@@ -690,21 +1463,33 @@ private slots:
         presenter.load();
         auto *adminTable = administrator.findChild<QTableWidget *>(QStringLiteral("paymentsTable"));
         QVERIFY(adminTable);
-        QCOMPARE(adminTable->columnCount(), 10);
-        QVERIFY(!adminTable->isColumnHidden(9));
+        QCOMPARE(adminTable->columnCount(), 12);
         const QStringList paymentHeaders = {
-            QStringLiteral("Folio"), QStringLiteral("No"), QStringLiteral("Forma de pago"),
+            QStringLiteral("No"), QStringLiteral("Estatus"),
+            QStringLiteral("Forma de pago"),
             QStringLiteral("Fecha programada"), QStringLiteral("Fecha de pago"),
-            QStringLiteral("Monto"), QStringLiteral("Abono al capital"),
-            QStringLiteral("Pago de intereses"), QStringLiteral("Saldo"),
-            QStringLiteral("Condonado")
+            QStringLiteral("Cobro Realizado"), QStringLiteral("Monto esperado"),
+            QStringLiteral("Abono al capital"),
+            QStringLiteral("Pago de intereses"), QStringLiteral("Interes adicional"),
+            QStringLiteral("Saldo"),
+            QStringLiteral("Notas")
         };
         for (int column = 0; column < paymentHeaders.size(); ++column)
             QCOMPARE(adminTable->horizontalHeaderItem(column)->text(), paymentHeaders.at(column));
-        QVERIFY(!administrator.findChild<QPushButton *>(
-                     QStringLiteral("updateFinancingButton"))->isHidden());
+        auto *paymentsHeader = adminTable->horizontalHeader();
+        QVERIFY(paymentsHeader->stretchLastSection());
+        for (int column = 0; column < adminTable->columnCount() - 1; ++column)
+            QCOMPARE(paymentsHeader->sectionResizeMode(column),
+                     QHeaderView::ResizeToContents);
+        QCOMPARE(reader.paymentStatusUpdates, 1);
+        QCOMPARE(reader.lastStatusSaleFolio, details.folio);
+        QCOMPARE(reader.lastStatusUpdateDate, QDate::currentDate());
+        auto *updateFinancingButton =
+            administrator.findChild<QWidget *>(QStringLiteral("updateFinancingButton"));
+        QVERIFY(updateFinancingButton);
+        QVERIFY(!updateFinancingButton->isHidden());
         QCOMPARE(administrator.findChild<QLabel *>(QStringLiteral("paymentsTitle"))->text(),
-                 QStringLiteral("Pagos efectuados (3/6)"));
+                 QStringLiteral("Pagos realizados (2) | Restantes (3)"));
         QCOMPARE(administrator.findChild<QLabel *>(QStringLiteral("vehicleValue"))->text(),
                  QStringLiteral("Seat Peugeot 208 Allure"));
         const QLocale mx(QLocale::Spanish, QLocale::Mexico);
@@ -724,16 +1509,35 @@ private slots:
                  mx.toCurrencyString(details.originalDueAmount, QStringLiteral("$"), 2));
         QCOMPARE(administrator.findChild<QLabel *>(QStringLiteral("balanceDueValue"))->text(),
                  mx.toCurrencyString(details.balanceDue, QStringLiteral("$"), 2));
-        QCOMPARE(adminTable->item(0, 0)->text(), QStringLiteral("1232"));
+        QCOMPARE(adminTable->rowCount(), 5);
+        QCOMPARE(adminTable->item(0, 0)->text(), QStringLiteral("1"));
+        QCOMPARE(adminTable->item(0, 1)->text(), QStringLiteral("Pagado"));
         QCOMPARE(adminTable->item(0, 2)->text(), QStringLiteral("Efectivo"));
-        QCOMPARE(adminTable->rowCount(), 2);
-        auto *waivedContainer = adminTable->cellWidget(0, 9);
-        QVERIFY(waivedContainer);
-        auto *waived = waivedContainer->findChild<QCheckBox *>();
-        QVERIFY(waived && waived->isChecked() && waived->isEnabled());
-        auto *waivedLayout = qobject_cast<QHBoxLayout *>(waivedContainer->layout());
-        QVERIFY(waivedLayout);
-        QCOMPARE(waivedLayout->alignment(), Qt::AlignCenter);
+        QCOMPARE(adminTable->item(0, 3)->text(), QStringLiteral("01/02/2026"));
+        QCOMPARE(adminTable->item(0, 6)->text(),
+                 mx.toCurrencyString(27500.0, QStringLiteral("$"), 2));
+        QCOMPARE(adminTable->item(0, 8)->text(),
+                 mx.toCurrencyString(2500.0, QStringLiteral("$"), 2));
+        QCOMPARE(adminTable->item(0, 9)->text(),
+                 mx.toCurrencyString(126.6, QStringLiteral("$"), 2));
+        QCOMPARE(details.payments.at(1).interestAllocation, 2500.0);
+        QCOMPARE(adminTable->item(0, 0)->data(Qt::UserRole).toInt(), 1232);
+        QCOMPARE(adminTable->item(0, 11)->text(), QStringLiteral("Pago recibido"));
+        QCOMPARE(adminTable->item(1, 0)->text(), QStringLiteral("2"));
+        QCOMPARE(adminTable->item(1, 0)->data(Qt::UserRole).toInt(), 1233);
+        QCOMPARE(adminTable->item(1, 1)->text(), QStringLiteral("Atrasado"));
+        QCOMPARE(adminTable->item(1, 3)->text(),
+                 QDate::currentDate().addDays(-1).toString(QStringLiteral("dd/MM/yyyy")));
+        QCOMPARE(adminTable->item(2, 0)->text(), QStringLiteral("3"));
+        QCOMPARE(adminTable->item(2, 0)->data(Qt::UserRole).toInt(), 1234);
+        QCOMPARE(adminTable->item(2, 1)->text(), QStringLiteral("Pendiente"));
+        QCOMPARE(adminTable->item(2, 3)->text(),
+                 QDate::currentDate().addDays(1).toString(QStringLiteral("dd/MM/yyyy")));
+        QCOMPARE(adminTable->item(2, 11)->text(), QStringLiteral("Cuota siguiente"));
+        QCOMPARE(adminTable->item(3, 1)->text(), QStringLiteral("Parcial"));
+        QCOMPARE(adminTable->item(3, 0)->data(Qt::UserRole).toInt(), 1235);
+        QCOMPARE(adminTable->item(4, 1)->text(), QStringLiteral("Pendiente"));
+        QCOMPARE(adminTable->item(4, 0)->data(Qt::UserRole).toInt(), 1236);
 
         auto *printButton = administrator.findChild<QPushButton *>(QStringLiteral("printButton"));
         QVERIFY(printButton);
@@ -754,12 +1558,34 @@ private slots:
         QCOMPARE(printedPaymentFolio, 1232);
 
         printRequested = false;
+        bool missingPaymentWarningShown = false;
+        QTimer::singleShot(0, &administrator, [&missingPaymentWarningShown] {
+            auto *warning = qobject_cast<QMessageBox *>(QApplication::activeModalWidget());
+            QVERIFY(warning);
+            QCOMPARE(warning->text(),
+                     QStringLiteral("No se encontraron los datos del pago seleccionado."));
+            missingPaymentWarningShown = true;
+            warning->accept();
+        });
         adminTable->selectRow(1);
         printButton->click();
-        QVERIFY(printRequested);
-        QCOMPARE(printedPaymentFolio, 1233);
+        QVERIFY(missingPaymentWarningShown);
+        QVERIFY(!printRequested);
 
-        waived->click();
+        bool waiverMenuShown = false;
+        const QPoint rowPoint = adminTable->visualItemRect(adminTable->item(0, 0)).center();
+        QTimer::singleShot(0, &administrator, [&waiverMenuShown] {
+            auto *menu = qobject_cast<QMenu *>(QApplication::activePopupWidget());
+            QVERIFY(menu);
+            QCOMPARE(menu->actions().size(), 1);
+            QCOMPARE(menu->actions().first()->text(), QStringLiteral("Condonado"));
+            QVERIFY(menu->actions().first()->isChecked());
+            waiverMenuShown = true;
+            menu->actions().first()->trigger();
+            menu->close();
+        });
+        emit adminTable->customContextMenuRequested(rowPoint);
+        QVERIFY(waiverMenuShown);
         QCOMPARE(reader.waiverUpdates, 1);
         QCOMPARE(reader.lastPaymentFolio, 1232);
         QVERIFY(!reader.lastWaiverValue);
@@ -768,10 +1594,69 @@ private slots:
         seller.showSaleDetails(details);
         auto *sellerTable = seller.findChild<QTableWidget *>(QStringLiteral("paymentsTable"));
         QVERIFY(sellerTable);
-        QVERIFY(sellerTable->isColumnHidden(9));
-        QCOMPARE(sellerTable->columnCount(), 10);
-        QVERIFY(seller.findChild<QPushButton *>(
-                    QStringLiteral("updateFinancingButton"))->isHidden());
+        QCOMPARE(sellerTable->columnCount(), 12);
+        auto *sellerUpdateFinancingButton =
+            seller.findChild<QWidget *>(QStringLiteral("updateFinancingButton"));
+        QVERIFY(sellerUpdateFinancingButton);
+        QVERIFY(sellerUpdateFinancingButton->isHidden());
+    }
+
+    void paymentTableShowsInterestVatOnlyForAcquiredVehiclesAndWrapsNotes()
+    {
+        application::CommercialSaleDetailsDto acquiredSale;
+        acquiredSale.vehicleAcquired = true;
+        application::CommercialPaymentDto payment;
+        payment.folio = 880;
+        payment.saleFolio = 123;
+        payment.installmentNumber = 1;
+        payment.scheduledDate = QDate::currentDate().addDays(1);
+        payment.paidDate = QDate::currentDate();
+        payment.status = QStringLiteral("Parcial");
+        payment.interestAllocation = 200.0;
+        payment.notes = QStringLiteral(
+            "Nota de prueba suficientemente larga para que el contenido necesite "
+            "ocupar más de una línea en la última columna de notas.");
+        acquiredSale.payments << payment;
+        application::CommercialPaymentDto remainder = payment;
+        remainder.folio = 881;
+        remainder.installmentNumber = 0;
+        remainder.paidDate = {};
+        remainder.status = QStringLiteral("Pendiente");
+        acquiredSale.payments << remainder;
+
+        SaleDetails acquiredView(domain::UserRole::Admin);
+        acquiredView.resize(1000, 700);
+        acquiredView.showSaleDetails(acquiredSale);
+        auto *acquiredTable = acquiredView.findChild<QTableWidget *>(
+            QStringLiteral("paymentsTable"));
+        QVERIFY(acquiredTable);
+        QCOMPARE(acquiredTable->rowCount(), 2);
+        QCOMPARE(acquiredTable->columnCount(), 13);
+        QCOMPARE(acquiredTable->horizontalHeaderItem(9)->text(),
+                 QStringLiteral("IVA de intereses"));
+        const QLocale mx(QLocale::Spanish, QLocale::Mexico);
+        QCOMPARE(acquiredTable->item(0, 9)->text(),
+                 mx.toCurrencyString(32.0, QStringLiteral("$"), 2));
+        QCOMPARE(acquiredTable->item(0, 12)->text(), payment.notes);
+        QCOMPARE(acquiredTable->item(0, 0)->data(Qt::UserRole).toInt(), 880);
+        QCOMPARE(acquiredTable->item(1, 0)->data(Qt::UserRole).toInt(), 881);
+        QVERIFY(acquiredTable->wordWrap());
+        acquiredView.show();
+        QCoreApplication::processEvents();
+        acquiredTable->resizeRowsToContents();
+        QVERIFY(acquiredTable->rowHeight(0) > acquiredTable->verticalHeader()->defaultSectionSize());
+
+        application::CommercialSaleDetailsDto consignedSale;
+        consignedSale.vehicleAcquired = false;
+        consignedSale.payments << payment;
+        SaleDetails consignedView(domain::UserRole::Admin);
+        consignedView.showSaleDetails(consignedSale);
+        auto *consignedTable = consignedView.findChild<QTableWidget *>(
+            QStringLiteral("paymentsTable"));
+        QVERIFY(consignedTable);
+        QCOMPARE(consignedTable->columnCount(), 12);
+        QCOMPARE(consignedTable->horizontalHeaderItem(9)->text(),
+                 QStringLiteral("Interes adicional"));
     }
 
     void paymentWaiverRequiresAdministratorRole()

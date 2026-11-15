@@ -229,12 +229,12 @@
        </spacer>
       </item>
       <item>
-       <widget class="QPushButton" name="newSaleButton">
-        <property name="text">
+       <widget class="OutlineButton" name="newSaleButton">
+        <property name="title" stdset="0">
          <string>Nueva Venta</string>
         </property>
-        <property name="class" stdset="0">
-         <string>primary</string>
+        <property name="leadingIcon" stdset="0">
+         <string>:/icons/plus.png</string>
         </property>
        </widget>
       </item>
@@ -298,6 +298,11 @@
    <class>NavTabItem</class>
    <extends>QPushButton</extends>
    <header>presentation/common/components/navtabitem.h</header>
+  </customwidget>
+  <customwidget>
+   <class>OutlineButton</class>
+   <extends>QPushButton</extends>
+   <header>presentation/common/components/outlinebutton.h</header>
   </customwidget>
  </customwidgets>
  <resources/>

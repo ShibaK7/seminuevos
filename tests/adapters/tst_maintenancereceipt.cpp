@@ -5,7 +5,9 @@
 
 #include "adapters/contract/pdfmaintenancereceiptgenerator.h"
 #include "adapters/contract/paymentnotetemplate.h"
+#include "adapters/contract/paymentreceipttemplate.h"
 
+#include <QFile>
 #include <QFileInfo>
 #include <QRegularExpression>
 #include <QTemporaryDir>
@@ -31,6 +33,44 @@ class TstMaintenanceReceipt : public QObject
     Q_OBJECT
 
 private slots:
+    void fillsAndExportsPaymentReceiptTemplate()
+    {
+        application::CommercialPaymentDto payment;
+        payment.saleFolio = 91;
+        payment.installmentNumber = 3;
+        payment.paidAmount = 12345.50;
+        payment.paidDate = QDate(2026, 11, 3);
+
+        QCOMPARE(PaymentReceiptTemplate::suggestedFileName(payment),
+                 QStringLiteral("recibo_de_pago_91_3.pdf"));
+
+        QString error;
+        const QString html = PaymentReceiptTemplate::fillTemplate(payment, &error);
+        QVERIFY2(!html.isEmpty(), qPrintable(error));
+        QVERIFY(html.contains(QStringLiteral("Bueno por: $12,345.50")));
+        QVERIFY(html.contains(QStringLiteral(
+            "DOCE MIL TRESCIENTOS CUARENTA Y CINCO PESOS 50/100 M.N.")));
+        QVERIFY(html.contains(QStringLiteral("folio 91 y letra 3")));
+        QVERIFY(html.contains(QStringLiteral("3 de noviembre de 2026")));
+        for (const QString &mark : {QStringLiteral("[Fecha]"), QStringLiteral("[Costo]"),
+                                    QStringLiteral("[Costo_Letra]"), QStringLiteral("[Folio]"),
+                                    QStringLiteral("[Letra]"),
+                                    QStringLiteral("[Fecha_de_Pago]")}) {
+            QVERIFY2(!html.contains(mark), qPrintable(mark));
+        }
+
+        QTemporaryDir directory;
+        QVERIFY(directory.isValid());
+        const QString outputPath = directory.filePath(
+            PaymentReceiptTemplate::suggestedFileName(payment));
+        QVERIFY2(PaymentReceiptTemplate::writePdf(html, outputPath, &error),
+                 qPrintable(error));
+        QVERIFY(QFileInfo(outputPath).size() > 0);
+        QFile generatedPdf(outputPath);
+        QVERIFY(generatedPdf.open(QIODevice::ReadOnly));
+        QVERIFY(generatedPdf.readAll().contains("/Subtype /Image"));
+    }
+
     void fillsAndExportsPaymentNoteTemplate()
     {
         application::CommercialSaleDetailsDto sale;

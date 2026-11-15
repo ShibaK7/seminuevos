@@ -1,18 +1,23 @@
 #include "presentation/commercial/saledetails/SaleDetails.h"
 #include "ui_SaleDetails.h"
 
-#include "presentation/commercial/saledetails/addpaymentdialog.h"
+#include "presentation/commercial/saledetails/dialogpayment/dialogpayment.h"
 #include "presentation/commercial/saledetails/saledetailspresenter.h"
 
-#include <QCheckBox>
-#include <QHBoxLayout>
+#include <QAction>
+#include <QDialog>
+#include <QDialogButtonBox>
 #include <QHeaderView>
+#include <QLabel>
+#include <QMenu>
 #include <QMessageBox>
 #include <QPushButton>
-#include <QStyle>
+#include <QStringList>
 #include <QTableWidgetItem>
+#include <QtMath>
 #include <QLocale>
 #include <QWidget>
+#include <QVBoxLayout>
 
 #include <algorithm>
 
@@ -30,17 +35,25 @@ QString displayDate(const QDate &date)
 }
 
 enum PaymentColumn {
-    ColPaymentFolio = 0,
-    ColInstallment,
+    ColLetter = 0,
+    ColStatus,
     ColPaymentMethod,
     ColScheduledDate,
     ColPaidDate,
-    ColAmount,
+    ColMonthlyPayment,
+    ColExpectedAmount,
     ColCapital,
     ColInterest,
+    ColInterestVat,
+    ColAdditionalInterest,
     ColBalance,
-    ColWaived,
+    ColNotes,
 };
+
+int visibleColumn(PaymentColumn column, bool showInterestVat)
+{
+    return !showInterestVat && column > ColInterest ? column - 1 : column;
+}
 
 } // namespace
 
@@ -57,17 +70,9 @@ SaleDetails::SaleDetails(domain::UserRole role, QWidget *parent)
     ui->errorLabel->hide();
 
     const bool isAdministrator = m_role == domain::UserRole::Admin;
-    // El rol de la sesión es la fuente de autorización; ocultar la columna no
-    // basta, así que también se bloquean sus controles para usuarios sin permiso.
+    // El rol de la sesión controla la disponibilidad de las opciones administrativas.
     ui->updateFinancingButton->setVisible(isAdministrator);
-    ui->paymentsTable->setColumnCount(10);
-    ui->paymentsTable->setHorizontalHeaderLabels({
-        QStringLiteral("Folio"), QStringLiteral("No"), QStringLiteral("Forma de pago"),
-        QStringLiteral("Fecha programada"), QStringLiteral("Fecha de pago"),
-        QStringLiteral("Monto"), QStringLiteral("Abono al capital"),
-        QStringLiteral("Pago de intereses"), QStringLiteral("Saldo"),
-        QStringLiteral("Condonado")
-    });
+    ui->paymentsTable->setColumnCount(11);
     /*QPalette palete = ui->paymentsTable->palette();
     palete.setColor(QPalette::Base, QColor("#f9f9f9"));          // Fila normal
     palete.setColor(QPalette::AlternateBase, QColor("#e0f2fe")); // Fila alterna
@@ -80,23 +85,15 @@ SaleDetails::SaleDetails(domain::UserRole role, QWidget *parent)
     ui->paymentsTable->setSelectionBehavior(QAbstractItemView::SelectRows);
     ui->paymentsTable->setSelectionMode(QAbstractItemView::SingleSelection);
     ui->paymentsTable->setEditTriggers(QAbstractItemView::NoEditTriggers);
-    ui->paymentsTable->horizontalHeader()->setSectionResizeMode(QHeaderView::ResizeToContents);
-    ui->paymentsTable->horizontalHeader()->setStretchLastSection(false);
-    ui->paymentsTable->setColumnHidden(ColWaived, !isAdministrator);
-
-    auto* header = ui->paymentsTable->horizontalHeader();
-    header->setSectionResizeMode(0, QHeaderView::ResizeToContents); // Folio
-    header->setSectionResizeMode(1, QHeaderView::ResizeToContents); // No
-    header->setSectionResizeMode(ColWaived, QHeaderView::ResizeToContents);
-
-    // Las demás se estiran para ocupar el espacio libre
-    for (int col = 2; col < ColWaived; ++col)
-    {
-        header->setSectionResizeMode(col, QHeaderView::Stretch);
-    }
+    ui->paymentsTable->setSortingEnabled(false);
+    ui->paymentsTable->setWordWrap(true);
+    auto *header = ui->paymentsTable->horizontalHeader();
+    header->setSectionResizeMode(QHeaderView::ResizeToContents);
+    header->setStretchLastSection(true);
 
     ui->addPaymentButton->setIcon(QIcon(QStringLiteral(":/icons/plus.png")));
     ui->printButton->setIcon(QIcon(QStringLiteral(":/icons/printer.png")));
+    ui->paymentsTable->setContextMenuPolicy(Qt::CustomContextMenu);
 
     connect(ui->backButton, &QPushButton::clicked, this, &SaleDetails::returnToCommercial);
     connect(ui->detailsCompleteButton, &QPushButton::clicked,
@@ -106,6 +103,39 @@ SaleDetails::SaleDetails(domain::UserRole role, QWidget *parent)
     connect(ui->addPaymentButton, &QPushButton::clicked,
             this, &SaleDetails::onAddPaymentRequested);
     connect(ui->printButton, &QPushButton::clicked, this, &SaleDetails::onPrintRequested);
+    connect(ui->paymentsTable, &QTableWidget::itemDoubleClicked,
+            this, [this](QTableWidgetItem *item) {
+                if (item)
+                    onPaymentRowDoubleClicked(item->row());
+            });
+    connect(ui->paymentsTable, &QTableWidget::customContextMenuRequested,
+            this, [this, isAdministrator](const QPoint &position) {
+                if (!isAdministrator)
+                    return;
+                const int row = ui->paymentsTable->rowAt(position.y());
+                if (row < 0)
+                    return;
+                const QTableWidgetItem *letter = ui->paymentsTable->item(row, ColLetter);
+                if (!letter)
+                    return;
+
+                const int paymentFolio = letter->data(Qt::UserRole).toInt();
+                const auto payment = std::find_if(
+                    m_saleDetails.payments.cbegin(), m_saleDetails.payments.cend(),
+                    [paymentFolio](const application::CommercialPaymentDto &item) {
+                        return item.folio == paymentFolio;
+                    });
+                if (payment == m_saleDetails.payments.cend())
+                    return;
+
+                QMenu menu(this);
+                QAction *waivedAction = menu.addAction(QStringLiteral("Condonado"));
+                waivedAction->setCheckable(true);
+                waivedAction->setChecked(payment->waived);
+                menu.exec(ui->paymentsTable->viewport()->mapToGlobal(position));
+                if (waivedAction->isChecked() != payment->waived)
+                    emit paymentWaiverChanged(paymentFolio, waivedAction->isChecked());
+            });
 }
 
 SaleDetails::~SaleDetails()
@@ -135,6 +165,23 @@ void SaleDetails::requestFullDetails()
 void SaleDetails::showSaleDetails(const application::CommercialSaleDetailsDto &details)
 {
     m_saleDetails = details;
+    const bool showInterestVat = details.vehicleAcquired;
+    QStringList paymentHeaders = {
+        QStringLiteral("No"), QStringLiteral("Estatus"),
+        QStringLiteral("Forma de pago"),
+        QStringLiteral("Fecha programada"), QStringLiteral("Fecha de pago"),
+        QStringLiteral("Cobro Realizado"), QStringLiteral("Monto esperado"),
+        QStringLiteral("Abono al capital"),
+        QStringLiteral("Pago de intereses")
+    };
+    if (showInterestVat)
+        paymentHeaders << QStringLiteral("IVA de intereses");
+    paymentHeaders << QStringLiteral("Interes adicional")
+                   << QStringLiteral("Saldo")
+                   << QStringLiteral("Notas");
+    ui->paymentsTable->setColumnCount(paymentHeaders.size());
+    ui->paymentsTable->setHorizontalHeaderLabels(paymentHeaders);
+
     ui->saleFolioValue->setText(QString::number(details.folio));
     ui->vehicleValue->setText(details.vehicleName);
     ui->saleDateValue->setText(displayDate(details.saleDate));
@@ -148,45 +195,65 @@ void SaleDetails::showSaleDetails(const application::CommercialSaleDetailsDto &d
     ui->interestPaidValue->setText(money(details.interestPaid));
     ui->originalDueValue->setText(money(details.originalDueAmount));
     ui->balanceDueValue->setText(money(details.balanceDue));
+    const auto realizedPaymentCount = std::count_if(
+        details.payments.cbegin(), details.payments.cend(),
+        [](const application::CommercialPaymentDto &payment) {
+            return payment.paidDate.isValid() && payment.paidAmount != 0.0;
+        });
+    const qsizetype remainingPaymentCount = details.payments.size() - realizedPaymentCount;
     ui->paymentsTitle->setText(
-        QStringLiteral("Pagos efectuados (%1/%2)")
-            .arg(details.paidInstallments)
-            .arg(details.expectedInstallments));
+        QStringLiteral("Pagos realizados (%1) | Restantes (%2)")
+            .arg(realizedPaymentCount)
+            .arg(remainingPaymentCount));
 
-    ui->paymentsTable->setRowCount(details.payments.size());
-    const bool isAdministrator = m_role == domain::UserRole::Admin;
-    for (qsizetype row = 0; row < details.payments.size(); ++row) {
-        const application::CommercialPaymentDto &payment = details.payments.at(row);
+    QList<application::CommercialPaymentDto> sortedPayments = details.payments;
+    std::stable_sort(sortedPayments.begin(), sortedPayments.end(),
+                     [](const application::CommercialPaymentDto &left,
+                        const application::CommercialPaymentDto &right) {
+                         if (left.scheduledDate.isValid() != right.scheduledDate.isValid())
+                             return left.scheduledDate.isValid();
+                         if (left.scheduledDate.isValid()
+                             && left.scheduledDate != right.scheduledDate) {
+                             return left.scheduledDate < right.scheduledDate;
+                         }
+                         if (left.installmentNumber == 0
+                             && right.installmentNumber != 0) {
+                             return false;
+                         }
+                         if (right.installmentNumber == 0
+                             && left.installmentNumber != 0) {
+                             return true;
+                         }
+                         return left.installmentNumber < right.installmentNumber;
+                     });
+
+    ui->paymentsTable->setRowCount(sortedPayments.size());
+    for (qsizetype row = 0; row < sortedPayments.size(); ++row) {
+        const application::CommercialPaymentDto &payment = sortedPayments.at(row);
         const auto setText = [this, row](int column, const QString &text) {
             ui->paymentsTable->setItem(row, column, new QTableWidgetItem(text));
         };
-        setText(ColPaymentFolio, QString::number(payment.folio));
-        setText(ColInstallment, QString::number(payment.installmentNumber));
+        setText(ColLetter, QString::number(row + 1));
+        ui->paymentsTable->item(row, ColLetter)->setData(Qt::UserRole, payment.folio);
+        setText(ColStatus, payment.status);
         setText(ColPaymentMethod, payment.paymentMethod);
         setText(ColScheduledDate, displayDate(payment.scheduledDate));
         setText(ColPaidDate, displayDate(payment.paidDate));
-        setText(ColAmount, money(payment.paidAmount));
+        setText(ColMonthlyPayment, money(payment.paidAmount));
+        setText(ColExpectedAmount, money(payment.expectedAmount));
         setText(ColCapital, money(payment.capitalAllocation));
         setText(ColInterest, money(payment.interestAllocation));
-        setText(ColBalance, money(payment.remainingBalance));
-
-        auto *waivedContainer = new QWidget(ui->paymentsTable);
-        auto *waivedLayout = new QHBoxLayout(waivedContainer);
-        waivedLayout->setContentsMargins(0, 0, 0, 0);
-        waivedLayout->setAlignment(Qt::AlignCenter);
-        auto *waived = new QCheckBox(waivedContainer);
-        waived->setChecked(payment.waived);
-        // The UI hides this column for non-admins; only the administrator can
-        // change it, and the service and SQL adapter independently validate the role.
-        waived->setEnabled(isAdministrator);
-        waivedLayout->addWidget(waived);
-        ui->paymentsTable->setCellWidget(row, ColWaived, waivedContainer);
-        ui->paymentsTable->setColumnHidden(ColWaived, !isAdministrator);
-        connect(waived, &QCheckBox::toggled, this,
-                [this, paymentFolio = payment.folio](bool checked) {
-                    emit paymentWaiverChanged(paymentFolio, checked);
-                });
+        if (showInterestVat)
+            setText(ColInterestVat,
+                    money(qRound64(payment.interestAllocation * 0.16 * 100.0) / 100.0));
+        setText(visibleColumn(ColAdditionalInterest, showInterestVat), money(payment.lateFee));
+        setText(visibleColumn(ColBalance, showInterestVat), money(payment.remainingBalance));
+        auto *notes = new QTableWidgetItem(payment.notes);
+        notes->setTextAlignment(Qt::AlignLeft | Qt::AlignVCenter);
+        ui->paymentsTable->setItem(
+            row, visibleColumn(ColNotes, showInterestVat), notes);
     }
+    ui->paymentsTable->resizeRowsToContents();
 
     ui->errorLabel->clear();
     ui->errorLabel->hide();
@@ -208,9 +275,29 @@ void SaleDetails::showNextPaymentEntry(
         return;
     }
 
-    AddPaymentDialog dialog(result.payment, this);
+    int letterNumber = 0;
+    for (int row = 0; row < ui->paymentsTable->rowCount(); ++row) {
+        const QTableWidgetItem *letter = ui->paymentsTable->item(row, ColLetter);
+        if (letter && letter->data(Qt::UserRole).toInt() == result.payment.folio) {
+            letterNumber = row + 1;
+            break;
+        }
+    }
+    if (letterNumber == 0) {
+        showSaleDetailsError(
+            QStringLiteral("No se encontró la mensualidad pendiente en la tabla. Actualiza el detalle e inténtalo nuevamente."));
+        return;
+    }
+
+    openPaymentDialog(result.payment, letterNumber);
+}
+
+void SaleDetails::openPaymentDialog(
+    const application::CommercialPaymentDto &payment, int letterNumber)
+{
+    DialogPayment dialog(payment, letterNumber, m_role == domain::UserRole::Admin, this);
     m_paymentDialog = &dialog;
-    connect(&dialog, &AddPaymentDialog::submitted,
+    connect(&dialog, &DialogPayment::submitted,
             this, &SaleDetails::paymentEntrySubmitted);
     dialog.exec();
     m_paymentDialog = nullptr;
@@ -250,7 +337,42 @@ void SaleDetails::onUpdateFinancingRequested()
 
 void SaleDetails::onAddPaymentRequested()
 {
-    emit paymentEntryRequested(m_saleDetails.folio);
+    QDialog dialog(this);
+    dialog.setObjectName(QStringLiteral("extraordinaryPaymentDialog"));
+    dialog.setWindowTitle(QStringLiteral("Agregar Pago Extraordinario"));
+    auto *layout = new QVBoxLayout(&dialog);
+    layout->addWidget(new QLabel(QStringLiteral("Funcionalidad pendiente."), &dialog));
+    auto *buttons = new QDialogButtonBox(QDialogButtonBox::Ok, &dialog);
+    connect(buttons, &QDialogButtonBox::accepted, &dialog, &QDialog::accept);
+    layout->addWidget(buttons);
+    dialog.exec();
+}
+
+void SaleDetails::onPaymentRowDoubleClicked(int row)
+{
+    const QTableWidgetItem *letter = ui->paymentsTable->item(row, ColLetter);
+    const int paymentFolio = letter ? letter->data(Qt::UserRole).toInt() : -1;
+    const auto payment = std::find_if(
+        m_saleDetails.payments.cbegin(), m_saleDetails.payments.cend(),
+        [paymentFolio](const application::CommercialPaymentDto &item) {
+            return item.folio == paymentFolio;
+        });
+    if (payment == m_saleDetails.payments.cend()) {
+        QMessageBox::warning(this, QStringLiteral("Agregar pago"),
+                             QStringLiteral("No se encontraron los datos del pago seleccionado."));
+        return;
+    }
+    if (payment->paidDate.isValid()) {
+        QMessageBox::information(
+            this, QStringLiteral("Agregar pago"),
+            QStringLiteral("El pago de esa mensualidad ya fue cubierto."));
+        return;
+    }
+
+    application::CommercialPaymentLookupResultDto result;
+    result.payment = *payment;
+    result.found = true;
+    openPaymentDialog(result.payment, row + 1);
 }
 
 void SaleDetails::onPrintRequested()
@@ -262,16 +384,15 @@ void SaleDetails::onPrintRequested()
         return;
     }
 
-    const QTableWidgetItem *folio = ui->paymentsTable->item(row, ColPaymentFolio);
-    bool folioOk = false;
-    const int paymentFolio = folio ? folio->text().toInt(&folioOk) : -1;
+    const QTableWidgetItem *letter = ui->paymentsTable->item(row, ColLetter);
+    const int paymentFolio = letter ? letter->data(Qt::UserRole).toInt() : -1;
     const auto payment = std::find_if(
         m_saleDetails.payments.cbegin(), m_saleDetails.payments.cend(),
-        [folioOk, paymentFolio](const application::CommercialPaymentDto &item) {
-            return folioOk && item.folio == paymentFolio;
+        [paymentFolio](const application::CommercialPaymentDto &item) {
+            return item.folio == paymentFolio;
         });
-    if (payment == m_saleDetails.payments.cend()) {
-        QMessageBox::warning(this, QStringLiteral("Guardar pagaré"),
+    if (payment == m_saleDetails.payments.cend() || !payment->paidDate.isValid()) {
+        QMessageBox::warning(this, QStringLiteral("Guardar recibo de cobro"),
                              QStringLiteral("No se encontraron los datos del pago seleccionado."));
         return;
     }
