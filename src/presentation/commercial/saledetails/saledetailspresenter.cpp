@@ -65,7 +65,10 @@ void CommercialSaleDetailsPresenter::recordPayment(
     const application::CommercialPaymentDto &payment)
 {
     const application::CommercialService *service = &m_service;
-    m_runner.run(this, [service, payment] { return service->recordPayment(payment); },
+    const domain::UserRole role = m_role;
+    m_runner.run(this, [service, payment, role] {
+                     return service->recordPayment(payment, role);
+                 },
                  [this](const application::CommercialWriteResultDto &result) {
                      if (result.ok) {
                          m_view.paymentEntrySaved();

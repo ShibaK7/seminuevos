@@ -78,8 +78,6 @@ CommercialMainView::CommercialMainView(QWidget* parent) :
 {
     ui->setupUi(this);
     ui->salesTab->click();
-    ui->newSaleButton->setIcon(QIcon(":/icons/plus.png"));
-    ui->newSaleButton->setIconSize(QSize(20,20));
     ui->newSaleButton->show();
     connect(ui->newSaleButton, &QPushButton::clicked, this, &CommercialMainView::newSaleRequested);
     ui->searchBox->hide();

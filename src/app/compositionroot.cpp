@@ -15,6 +15,7 @@
 #include "adapters/persistence/schemaupgrade.h"
 #include "adapters/storage/localfilestorage.h"
 #include "adapters/contract/paymentnotetemplate.h"
+#include "adapters/contract/paymentreceipttemplate.h"
 #include "application/auth/services/authenticationservice.h"
 #include "application/commercial/sales/services/saleservice.h"
 #include "application/commercial/services/commercialservice.h"
@@ -360,21 +361,22 @@ void CompositionRoot::savePaymentNote(
     QWidget *parent, const application::CommercialSaleDetailsDto &sale,
     const application::CommercialPaymentDto &payment)
 {
+    Q_UNUSED(sale)
     QString error;
-    const QString html = PaymentNoteTemplate::fillTemplate(sale, payment, &error);
+    const QString html = PaymentReceiptTemplate::fillTemplate(payment, &error);
     if (html.isEmpty()) {
-        QMessageBox::warning(parent, QStringLiteral("Guardar pagaré"), error);
+        QMessageBox::warning(parent, QStringLiteral("Guardar recibo de cobro"), error);
         return;
     }
 
     QString outputPath = QFileDialog::getSaveFileName(
-        parent, QStringLiteral("Guardar pagaré"),
-        PaymentNoteTemplate::suggestedFileName(payment),
+        parent, QStringLiteral("Guardar recibo de cobro"),
+        PaymentReceiptTemplate::suggestedFileName(payment),
         QStringLiteral("Documento PDF (*.pdf)"));
     if (outputPath.isEmpty())
         return;
     if (QFileInfo(outputPath).suffix().isEmpty())
         outputPath += QStringLiteral(".pdf");
-    if (!PaymentNoteTemplate::writePdf(html, outputPath, &error))
-        QMessageBox::warning(parent, QStringLiteral("Guardar pagaré"), error);
+    if (!PaymentReceiptTemplate::writePdf(html, outputPath, &error))
+        QMessageBox::warning(parent, QStringLiteral("Guardar recibo de cobro"), error);
 }

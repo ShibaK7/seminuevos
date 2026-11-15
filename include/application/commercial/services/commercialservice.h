@@ -18,7 +18,8 @@ public:
     CommercialSaleRegistrationDetailsResultDto saleRegistrationDetails(int folio) const;
     CommercialWriteResultDto updatePaymentWaiver(int paymentFolio, bool waived,
                                                   domain::UserRole role) const;
-    CommercialWriteResultDto recordPayment(const CommercialPaymentDto &payment) const;
+    CommercialWriteResultDto recordPayment(const CommercialPaymentDto &payment,
+                                            domain::UserRole role) const;
 
 private:
     CommercialReader &m_reader;

@@ -481,6 +481,30 @@ QPushButton[class="secondary"]:disabled {
     border-color: #DEE2E6;
 }
 
+QDialog#dialogPayment QDateEdit {
+    padding: 5px;
+}
+
+QDialog#dialogPayment QDateEdit::drop-down {
+    subcontrol-origin: padding;
+    subcontrol-position: center right;
+    width: 30px;
+    margin: 0 2px 0 0;
+    border: none;
+    background: transparent;
+}
+
+QDialog#dialogPayment QDateEdit::down-arrow {
+    image: url(:/icons/calendar.png);
+    width: 18px;
+    height: 18px;
+}
+
+QDialog#dialogPayment QDoubleSpinBox[readOnly="true"] {
+    color: #212529;
+    background-color: #F8F9FA;
+}
+
 QToolButton[class="secondary"] {
     background-color: #FFFFFF;
     color: #495057;

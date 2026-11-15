@@ -102,6 +102,11 @@ seminuevos_add_test(tst_saleservice
     LIBS seminuevos_application
 )
 
+seminuevos_add_test(tst_partialpaymentallocation
+    SOURCES application/tst_partialpaymentallocation.cpp
+    LIBS seminuevos_application
+)
+
 seminuevos_add_test(tst_vehiclerecordservice
     SOURCES application/tst_vehiclerecordservice.cpp support/fakes.h support/registrationfixtures.h
     LIBS seminuevos_application
