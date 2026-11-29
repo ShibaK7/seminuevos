@@ -1,5 +1,7 @@
 #include "application/commercial/partialpaymentallocation.h"
 
+#include <QtGlobal>
+
 #include <cmath>
 
 namespace application {
@@ -116,6 +118,81 @@ bool allocateProportionalPartialPayment(
     allocation->remainingBalance = fromCents(updatedBalanceCents);
     allocation->remainderRemainingBalance =
         fromCents(updatedBalanceCents - remainingCapitalCents);
+    if (error)
+        error->clear();
+    return true;
+}
+
+bool latePartialRemainingBalance(double remainingBalanceBeforePayment,
+                                 double unpaidExpectedAmount, double lateFee,
+                                 double *result, QString *error)
+{
+    if (!result) {
+        if (error)
+            *error = QStringLiteral("No se recibió dónde guardar el saldo insoluto.");
+        return false;
+    }
+
+    qint64 balanceCents = 0;
+    qint64 unpaidCents = 0;
+    qint64 lateFeeCents = 0;
+    if (!toCents(remainingBalanceBeforePayment, &balanceCents)
+        || !toCents(unpaidExpectedAmount, &unpaidCents)
+        || !toCents(lateFee, &lateFeeCents)
+        || balanceCents > kMaximumMoneyCents - unpaidCents
+        || balanceCents + unpaidCents > kMaximumMoneyCents - lateFeeCents) {
+        if (error)
+            *error = QStringLiteral(
+                "Los importes del saldo insoluto deben ser válidos y tener hasta dos decimales.");
+        return false;
+    }
+
+    *result = fromCents(balanceCents + unpaidCents + lateFeeCents);
+    if (error)
+        error->clear();
+    return true;
+}
+
+bool recalculateRemainingInstallments(
+    double principal, int installmentCount, double monthlyInterestRatePercent,
+    bool includeInterestIva, QList<RecalculatedInstallment> *installments,
+    QString *error)
+{
+    if (!installments || installmentCount <= 0 || !std::isfinite(principal)
+        || principal <= 0.0
+        || principal > static_cast<double>(kMaximumMoneyCents) / 100.0
+        || !std::isfinite(monthlyInterestRatePercent)
+        || monthlyInterestRatePercent < 0.0 || monthlyInterestRatePercent > 1000.0) {
+        if (error)
+            *error = QStringLiteral(
+                "No se pudo recalcular el calendario: el saldo, el plazo o la tasa no son válidos.");
+        return false;
+    }
+
+    const double monthlyRate = monthlyInterestRatePercent / 100.0;
+    double balance = principal;
+    QList<RecalculatedInstallment> result;
+    result.reserve(installmentCount);
+    for (int month = 1; month <= installmentCount; ++month) {
+        const double interest = qRound64(balance * monthlyRate * 100.0) / 100.0;
+        const double capital = month == installmentCount
+            ? balance
+            : qMin(balance, qRound64((principal / installmentCount) * 100.0) / 100.0);
+        const double interestIva = includeInterestIva
+            ? qRound64(interest * 0.16 * 100.0) / 100.0
+            : 0.0;
+        const double payment = qRound64((capital + interest + interestIva) * 100.0) / 100.0;
+        balance = qMax(0.0, qRound64((balance - capital) * 100.0) / 100.0);
+
+        RecalculatedInstallment installment;
+        installment.expectedAmount = payment;
+        installment.capitalAllocation = capital;
+        installment.interestAllocation = interest;
+        installment.remainingBalance = balance;
+        result << installment;
+    }
+
+    *installments = result;
     if (error)
         error->clear();
     return true;

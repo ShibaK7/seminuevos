@@ -277,9 +277,10 @@ bool DialogPayment::validate()
         valid = false;
     }
 
-    if (ui->paymentTypeCombo->currentIndex() == 1
-        && ui->scheduledDateEdit->date() > ui->paidDateEdit->date()
-        && receivedAmount > 0.0) {
+    const bool partialPayment = ui->paymentTypeCombo->currentIndex() == 1;
+    const bool latePartialPayment =
+        partialPayment && ui->paidDateEdit->date() > ui->scheduledDateEdit->date();
+    if (partialPayment && receivedAmount > 0.0) {
         application::ProportionalPartialPaymentAllocation allocation;
         QString allocationError;
         if (!application::allocateProportionalPartialPayment(
@@ -288,6 +289,19 @@ bool DialogPayment::validate()
                 &allocation, &allocationError)) {
             ui->receivedAmountError->setText(allocationError);
             valid = false;
+        } else if (latePartialPayment) {
+            const bool waived = m_canWaiveInterest
+                                    ? ui->waiveInterestCheck->isChecked()
+                                    : m_payment.waived;
+            const double lateFee = waived ? 0.0 : ui->lateInterestEdit->value();
+            double remainingBalance = 0.0;
+            QString balanceError;
+            if (!application::latePartialRemainingBalance(
+                    m_payment.remainingBalance, allocation.remainingExpectedAmount,
+                    lateFee, &remainingBalance, &balanceError)) {
+                ui->receivedAmountError->setText(balanceError);
+                valid = false;
+            }
         }
     }
 
@@ -347,8 +361,7 @@ void DialogPayment::submit()
     payment.paymentMethod = ui->paymentMethodCombo->currentText();
     payment.referenceNumber = ui->referenceNumberEdit->text().trimmed();
     payment.waived = waived;
-    if (payment.isPartial
-        && ui->scheduledDateEdit->date() > ui->paidDateEdit->date()) {
+    if (payment.isPartial) {
         application::ProportionalPartialPaymentAllocation allocation;
         QString allocationError;
         if (!application::allocateProportionalPartialPayment(
@@ -361,11 +374,23 @@ void DialogPayment::submit()
         payment.capitalAllocation = allocation.paidCapital;
         payment.interestAllocation = allocation.paidInterest;
         payment.remainingBalance = allocation.remainingBalance;
+        if (payment.paidDate > ui->scheduledDateEdit->date()) {
+            double remainingBalance = 0.0;
+            QString balanceError;
+            if (!application::latePartialRemainingBalance(
+                    m_payment.remainingBalance, allocation.remainingExpectedAmount,
+                    payment.lateFee, &remainingBalance, &balanceError)) {
+                ui->receivedAmountError->setText(balanceError);
+                return;
+            }
+            payment.remainingBalance = remainingBalance;
+        }
     }
     payment.notes.clear();
-    if (ui->scheduledDateEdit->date() > ui->paidDateEdit->date()) {
-        payment.notes = payment.isPartial ? QStringLiteral("Pago parcial")
-                                          : QStringLiteral("Pago completo");
+    if (payment.isPartial) {
+        payment.notes = QStringLiteral("Pago parcial");
+    } else if (ui->scheduledDateEdit->date() > ui->paidDateEdit->date()) {
+        payment.notes = QStringLiteral("Pago completo");
     }
     if (!ui->waiveInterestCheck->isHidden()) {
         const QString lateInterestNote = waived
