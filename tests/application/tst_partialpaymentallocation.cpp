@@ -85,6 +85,53 @@ private slots:
             100.0, 100.01, 100.0, 25.0, 925.0, &allocation, &error));
         QVERIFY(!error.isEmpty());
     }
+
+    void latePartialRemainingBalanceIncludesLateFeeOnce()
+    {
+        double balance = 0.0;
+        QString error;
+
+        QVERIFY2(application::latePartialRemainingBalance(
+                     89500.0, 9000.0, 700.0, &balance, &error),
+                 qPrintable(error));
+        QCOMPARE(balance, 99200.0);
+
+        QVERIFY2(application::latePartialRemainingBalance(
+                     89500.0, 9000.0, 0.0, &balance, &error),
+                 qPrintable(error));
+        QCOMPARE(balance, 98500.0);
+
+        QVERIFY(!application::latePartialRemainingBalance(
+            89500.0, 9000.0, 0.001, &balance, &error));
+        QVERIFY(!error.isEmpty());
+    }
+
+    void recalculateRemainingInstallmentsMatchesOriginalProjection()
+    {
+        QList<application::RecalculatedInstallment> installments;
+        QString error;
+
+        QVERIFY2(application::recalculateRemainingInstallments(
+                     99200.0, 4, 3.0, true, &installments, &error),
+                 qPrintable(error));
+        QCOMPARE(installments.size(), 4);
+        QCOMPARE(installments.at(0).capitalAllocation, 24800.0);
+        QCOMPARE(installments.at(0).interestAllocation, 2976.0);
+        QCOMPARE(installments.at(0).expectedAmount, 28252.16);
+        QCOMPARE(installments.at(0).remainingBalance, 74400.0);
+        QCOMPARE(installments.at(3).capitalAllocation, 24800.0);
+        QCOMPARE(installments.at(3).interestAllocation, 744.0);
+        QCOMPARE(installments.at(3).expectedAmount, 25663.04);
+        QCOMPARE(installments.at(3).remainingBalance, 0.0);
+
+        QVERIFY2(application::recalculateRemainingInstallments(
+                     1000.0, 2, 3.0, false, &installments, &error),
+                 qPrintable(error));
+        QCOMPARE(installments.at(0).expectedAmount, 530.0);
+        QCOMPARE(installments.at(1).capitalAllocation, 500.0);
+        QCOMPARE(installments.at(1).expectedAmount, 515.0);
+        QCOMPARE(installments.at(1).remainingBalance, 0.0);
+    }
 };
 
 QTEST_APPLESS_MAIN(TstPartialPaymentAllocation)

@@ -887,7 +887,7 @@ private slots:
         QCOMPARE(submittedPayment.remainingBalance, 96250.0);
     }
 
-    void latePartialPaymentKeepsExistingAllocations()
+    void latePartialPaymentDistributesProportionallyAndIncludesLateFee()
     {
         application::CommercialPaymentDto payment;
         payment.folio = 550;
@@ -917,9 +917,51 @@ private slots:
         dialog.findChild<QPushButton *>(QStringLiteral("acceptPaymentButton"))->click();
 
         QCOMPARE(submittedPayment.status, QStringLiteral("Parcial"));
-        QCOMPARE(submittedPayment.capitalAllocation, 10500.0);
-        QCOMPARE(submittedPayment.interestAllocation, 3500.0);
-        QCOMPARE(submittedPayment.remainingBalance, 89500.0);
+        QVERIFY(submittedPayment.isPartial);
+        QCOMPARE(submittedPayment.paidAmount, 5000.0);
+        QCOMPARE(submittedPayment.capitalAllocation, 3750.0);
+        QCOMPARE(submittedPayment.interestAllocation, 1250.0);
+        QCOMPARE(submittedPayment.lateFee, 700.0);
+        QCOMPARE(submittedPayment.remainingBalance, 99200.0);
+        QVERIFY(submittedPayment.notes.contains(QStringLiteral("Pago parcial")));
+    }
+
+    void waivedLatePartialPaymentDoesNotCapitalizeLateFee()
+    {
+        application::CommercialPaymentDto payment;
+        payment.folio = 550;
+        payment.saleFolio = 123;
+        payment.installmentNumber = 4;
+        payment.scheduledDate = QDate::currentDate().addDays(-1);
+        payment.expectedAmount = 14000.0;
+        payment.capitalAllocation = 10500.0;
+        payment.interestAllocation = 3500.0;
+        payment.remainingBalance = 89500.0;
+
+        DialogPayment dialog(payment, 4, true);
+        dialog.show();
+        dialog.findChild<QCheckBox *>(QStringLiteral("waiveInterestCheck"))->click();
+        dialog.findChild<QComboBox *>(QStringLiteral("paymentTypeCombo"))
+            ->setCurrentIndex(1);
+        dialog.findChild<QDoubleSpinBox *>(QStringLiteral("receivedAmountEdit"))
+            ->setValue(5000.0);
+
+        application::CommercialPaymentDto submittedPayment;
+        connect(&dialog, &DialogPayment::submitted, &dialog,
+                [&submittedPayment](const application::CommercialPaymentDto &value) {
+                    submittedPayment = value;
+                });
+        QTemporaryDir receiptDirectory;
+        QVERIFY(receiptDirectory.isValid());
+        schedulePaymentReceiptSave(
+            receiptDirectory.filePath(QStringLiteral("partial-late-waived.pdf")));
+        dialog.findChild<QPushButton *>(QStringLiteral("acceptPaymentButton"))->click();
+
+        QVERIFY(submittedPayment.waived);
+        QCOMPARE(submittedPayment.lateFee, 0.0);
+        QCOMPARE(submittedPayment.capitalAllocation, 3750.0);
+        QCOMPARE(submittedPayment.interestAllocation, 1250.0);
+        QCOMPARE(submittedPayment.remainingBalance, 98500.0);
     }
 
     void partialPaymentWaiverTogglePreservesReceivedAmount()
