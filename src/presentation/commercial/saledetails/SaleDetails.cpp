@@ -41,6 +41,7 @@ enum PaymentColumn {
     ColScheduledDate,
     ColPaidDate,
     ColMonthlyPayment,
+    ColSaldoInsoluto,
     ColExpectedAmount,
     ColCapital,
     ColInterest,
@@ -170,7 +171,8 @@ void SaleDetails::showSaleDetails(const application::CommercialSaleDetailsDto &d
         QStringLiteral("No"), QStringLiteral("Estatus"),
         QStringLiteral("Forma de pago"),
         QStringLiteral("Fecha programada"), QStringLiteral("Fecha de pago"),
-        QStringLiteral("Cobro Realizado"), QStringLiteral("Monto esperado"),
+        QStringLiteral("Cobro Realizado"), QStringLiteral("Saldo Insoluto"),
+        QStringLiteral("Monto esperado"),
         QStringLiteral("Abono al capital"),
         QStringLiteral("Pago de intereses")
     };
@@ -228,6 +230,9 @@ void SaleDetails::showSaleDetails(const application::CommercialSaleDetailsDto &d
                      });
 
     ui->paymentsTable->setRowCount(sortedPayments.size());
+    // El saldo insoluto inicial proviene del monto financiado de la venta y se
+    // reduce secuencialmente con el abono a capital de cada mensualidad.
+    double outstandingBalance = details.amountToFinance;
     for (qsizetype row = 0; row < sortedPayments.size(); ++row) {
         const application::CommercialPaymentDto &payment = sortedPayments.at(row);
         const auto setText = [this, row](int column, const QString &text) {
@@ -240,6 +245,9 @@ void SaleDetails::showSaleDetails(const application::CommercialSaleDetailsDto &d
         setText(ColScheduledDate, displayDate(payment.scheduledDate));
         setText(ColPaidDate, displayDate(payment.paidDate));
         setText(ColMonthlyPayment, money(payment.paidAmount));
+        setText(ColSaldoInsoluto, money(outstandingBalance));
+        outstandingBalance = qMax(
+            0.0, qRound64((outstandingBalance - payment.capitalAllocation) * 100.0) / 100.0);
         setText(ColExpectedAmount, money(payment.expectedAmount));
         setText(ColCapital, money(payment.capitalAllocation));
         setText(ColInterest, money(payment.interestAllocation));

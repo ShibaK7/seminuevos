@@ -1505,12 +1505,13 @@ private slots:
         presenter.load();
         auto *adminTable = administrator.findChild<QTableWidget *>(QStringLiteral("paymentsTable"));
         QVERIFY(adminTable);
-        QCOMPARE(adminTable->columnCount(), 12);
+        QCOMPARE(adminTable->columnCount(), 13);
         const QStringList paymentHeaders = {
             QStringLiteral("No"), QStringLiteral("Estatus"),
             QStringLiteral("Forma de pago"),
             QStringLiteral("Fecha programada"), QStringLiteral("Fecha de pago"),
-            QStringLiteral("Cobro Realizado"), QStringLiteral("Monto esperado"),
+            QStringLiteral("Cobro Realizado"), QStringLiteral("Saldo Insoluto"),
+            QStringLiteral("Monto esperado"),
             QStringLiteral("Abono al capital"),
             QStringLiteral("Pago de intereses"), QStringLiteral("Interes adicional"),
             QStringLiteral("Saldo"),
@@ -1557,14 +1558,22 @@ private slots:
         QCOMPARE(adminTable->item(0, 2)->text(), QStringLiteral("Efectivo"));
         QCOMPARE(adminTable->item(0, 3)->text(), QStringLiteral("01/02/2026"));
         QCOMPARE(adminTable->item(0, 6)->text(),
+                 mx.toCurrencyString(details.amountToFinance, QStringLiteral("$"), 2));
+        QCOMPARE(adminTable->item(0, 7)->text(),
                  mx.toCurrencyString(27500.0, QStringLiteral("$"), 2));
-        QCOMPARE(adminTable->item(0, 8)->text(),
-                 mx.toCurrencyString(2500.0, QStringLiteral("$"), 2));
         QCOMPARE(adminTable->item(0, 9)->text(),
+                 mx.toCurrencyString(2500.0, QStringLiteral("$"), 2));
+        QCOMPARE(adminTable->item(0, 10)->text(),
                  mx.toCurrencyString(126.6, QStringLiteral("$"), 2));
         QCOMPARE(details.payments.at(1).interestAllocation, 2500.0);
         QCOMPARE(adminTable->item(0, 0)->data(Qt::UserRole).toInt(), 1232);
-        QCOMPARE(adminTable->item(0, 11)->text(), QStringLiteral("Pago recibido"));
+        QCOMPARE(adminTable->item(0, 12)->text(), QStringLiteral("Pago recibido"));
+        QCOMPARE(adminTable->item(1, 6)->text(),
+                 mx.toCurrencyString(details.amountToFinance - payment.capitalAllocation,
+                                     QStringLiteral("$"), 2));
+        QCOMPARE(adminTable->item(2, 6)->text(),
+                 mx.toCurrencyString(details.amountToFinance - payment.capitalAllocation,
+                                     QStringLiteral("$"), 2));
         QCOMPARE(adminTable->item(1, 0)->text(), QStringLiteral("2"));
         QCOMPARE(adminTable->item(1, 0)->data(Qt::UserRole).toInt(), 1233);
         QCOMPARE(adminTable->item(1, 1)->text(), QStringLiteral("Atrasado"));
@@ -1575,7 +1584,7 @@ private slots:
         QCOMPARE(adminTable->item(2, 1)->text(), QStringLiteral("Pendiente"));
         QCOMPARE(adminTable->item(2, 3)->text(),
                  QDate::currentDate().addDays(1).toString(QStringLiteral("dd/MM/yyyy")));
-        QCOMPARE(adminTable->item(2, 11)->text(), QStringLiteral("Cuota siguiente"));
+        QCOMPARE(adminTable->item(2, 12)->text(), QStringLiteral("Cuota siguiente"));
         QCOMPARE(adminTable->item(3, 1)->text(), QStringLiteral("Parcial"));
         QCOMPARE(adminTable->item(3, 0)->data(Qt::UserRole).toInt(), 1235);
         QCOMPARE(adminTable->item(4, 1)->text(), QStringLiteral("Pendiente"));
@@ -1636,11 +1645,44 @@ private slots:
         seller.showSaleDetails(details);
         auto *sellerTable = seller.findChild<QTableWidget *>(QStringLiteral("paymentsTable"));
         QVERIFY(sellerTable);
-        QCOMPARE(sellerTable->columnCount(), 12);
+        QCOMPARE(sellerTable->columnCount(), 13);
         auto *sellerUpdateFinancingButton =
             seller.findChild<QWidget *>(QStringLiteral("updateFinancingButton"));
         QVERIFY(sellerUpdateFinancingButton);
         QVERIFY(sellerUpdateFinancingButton->isHidden());
+    }
+
+    void paymentTableShowsSequentialOutstandingBalance()
+    {
+        application::CommercialSaleDetailsDto details;
+        details.folio = 321;
+        details.amountToFinance = 100000.0;
+
+        const QList<QPair<int, double>> capitalByInstallment = {
+            {1, 5000.0}, {2, 6000.0}, {3, 4000.0}, {4, 5500.0}};
+        for (const auto &[installment, capital] : capitalByInstallment) {
+            application::CommercialPaymentDto payment;
+            payment.folio = 900 + installment;
+            payment.saleFolio = details.folio;
+            payment.installmentNumber = installment;
+            payment.scheduledDate = QDate(2026, 1, 1).addMonths(installment - 1);
+            payment.capitalAllocation = capital;
+            details.payments << payment;
+        }
+
+        SaleDetails view(domain::UserRole::Admin);
+        view.showSaleDetails(details);
+        auto *table = view.findChild<QTableWidget *>(QStringLiteral("paymentsTable"));
+        QVERIFY(table);
+        QCOMPARE(table->horizontalHeaderItem(6)->text(),
+                 QStringLiteral("Saldo Insoluto"));
+
+        const QLocale mx(QLocale::Spanish, QLocale::Mexico);
+        const double expectedBalances[] = {100000.0, 95000.0, 89000.0, 85000.0};
+        for (int row = 0; row < table->rowCount(); ++row) {
+            QCOMPARE(table->item(row, 6)->text(),
+                     mx.toCurrencyString(expectedBalances[row], QStringLiteral("$"), 2));
+        }
     }
 
     void paymentTableShowsInterestVatOnlyForAcquiredVehiclesAndWrapsNotes()
@@ -1673,13 +1715,13 @@ private slots:
             QStringLiteral("paymentsTable"));
         QVERIFY(acquiredTable);
         QCOMPARE(acquiredTable->rowCount(), 2);
-        QCOMPARE(acquiredTable->columnCount(), 13);
-        QCOMPARE(acquiredTable->horizontalHeaderItem(9)->text(),
+        QCOMPARE(acquiredTable->columnCount(), 14);
+        QCOMPARE(acquiredTable->horizontalHeaderItem(10)->text(),
                  QStringLiteral("IVA de intereses"));
         const QLocale mx(QLocale::Spanish, QLocale::Mexico);
-        QCOMPARE(acquiredTable->item(0, 9)->text(),
+        QCOMPARE(acquiredTable->item(0, 10)->text(),
                  mx.toCurrencyString(32.0, QStringLiteral("$"), 2));
-        QCOMPARE(acquiredTable->item(0, 12)->text(), payment.notes);
+        QCOMPARE(acquiredTable->item(0, 13)->text(), payment.notes);
         QCOMPARE(acquiredTable->item(0, 0)->data(Qt::UserRole).toInt(), 880);
         QCOMPARE(acquiredTable->item(1, 0)->data(Qt::UserRole).toInt(), 881);
         QVERIFY(acquiredTable->wordWrap());
@@ -1696,8 +1738,8 @@ private slots:
         auto *consignedTable = consignedView.findChild<QTableWidget *>(
             QStringLiteral("paymentsTable"));
         QVERIFY(consignedTable);
-        QCOMPARE(consignedTable->columnCount(), 12);
-        QCOMPARE(consignedTable->horizontalHeaderItem(9)->text(),
+        QCOMPARE(consignedTable->columnCount(), 13);
+        QCOMPARE(consignedTable->horizontalHeaderItem(10)->text(),
                  QStringLiteral("Interes adicional"));
     }
 
