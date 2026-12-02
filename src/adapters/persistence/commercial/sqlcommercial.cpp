@@ -234,7 +234,11 @@ SELECT id,
 
 constexpr auto kNextUnpaidPaymentSelect = R"SQL(
 SELECT id, sale_folio, installment_number, scheduled_date, expected_amount,
-       capital_allocation, interest_allocation
+       capital_allocation, interest_allocation, remaining_balance,
+       EXISTS (SELECT 1
+                 FROM sales s
+                 JOIN vehicle_acquisitions acq ON acq.vehicle_folio = s.vehicle_folio
+                WHERE s.folio = sale_payments.sale_folio) AS vehicle_acquired
   FROM sale_payments
  WHERE sale_folio = :sale_folio
    AND paid_date IS NULL
@@ -697,6 +701,7 @@ application::CommercialSaleDetailsDto SqlCommercial::saleDetails(int folio, QStr
                                 paymentsQuery.value(PaymentInterest).toDouble();
                             payment.remainingBalance =
                                 paymentsQuery.value(PaymentRemainingBalance).toDouble();
+                            payment.vehicleAcquired = sale.vehicleAcquired;
                             payment.isPartial =
                                 paymentsQuery.value(PaymentPartial).toBool();
                             payment.waived = paymentsQuery.value(PaymentWaived).toBool();
@@ -745,6 +750,8 @@ application::CommercialPaymentLookupResultDto SqlCommercial::nextUnpaidPayment(i
                     result.payment.expectedAmount = query.value(4).toDouble();
                     result.payment.capitalAllocation = query.value(5).toDouble();
                     result.payment.interestAllocation = query.value(6).toDouble();
+                    result.payment.remainingBalance = query.value(7).toDouble();
+                    result.payment.vehicleAcquired = query.value(8).toBool();
                 }
             }
         }
@@ -1069,8 +1076,11 @@ bool SqlCommercial::recordPayment(const application::CommercialPaymentDto &payme
                 QSqlQuery currentPayment(db);
                 if (!currentPayment.prepare(QStringLiteral(
                         "SELECT scheduled_date, expected_amount, capital_allocation, "
-                        "interest_allocation, remaining_balance FROM sale_payments "
-                        "WHERE id = :id AND sale_folio = :sale_folio "
+                        "interest_allocation, remaining_balance, EXISTS ("
+                        "SELECT 1 FROM sales s "
+                        "JOIN vehicle_acquisitions acq ON acq.vehicle_folio = s.vehicle_folio "
+                        "WHERE s.folio = sale_payments.sale_folio) "
+                        "FROM sale_payments WHERE id = :id AND sale_folio = :sale_folio "
                         "AND paid_date IS NULL AND paid_amount = 0 FOR UPDATE"))) {
                     failure = currentPayment.lastError().text();
                 } else {
@@ -1087,6 +1097,7 @@ bool SqlCommercial::recordPayment(const application::CommercialPaymentDto &payme
                         const double capitalAllocation = currentPayment.value(2).toDouble();
                         const double interestAllocation = currentPayment.value(3).toDouble();
                         const double remainingBalance = currentPayment.value(4).toDouble();
+                        const bool vehicleAcquired = currentPayment.value(5).toBool();
                         currentPayment.finish();
 
                         if (scheduledDate != payment.scheduledDate) {
@@ -1096,7 +1107,8 @@ bool SqlCommercial::recordPayment(const application::CommercialPaymentDto &payme
                             application::ProportionalPartialPaymentAllocation allocation;
                             if (!application::allocateProportionalPartialPayment(
                                     expectedAmount, payment.paidAmount, capitalAllocation,
-                                    interestAllocation, remainingBalance, &allocation,
+                                    interestAllocation, remainingBalance, vehicleAcquired,
+                                    &allocation,
                                     &failure)) {
                                 if (!failure.isEmpty())
                                     failure = QStringLiteral(

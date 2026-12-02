@@ -55,6 +55,16 @@ bool allocateProportionalPartialPayment(
     double interestAllocation, double remainingBalance,
     ProportionalPartialPaymentAllocation *allocation, QString *error)
 {
+    return allocateProportionalPartialPayment(
+        expectedAmount, paidAmount, capitalAllocation, interestAllocation,
+        remainingBalance, false, allocation, error);
+}
+
+bool allocateProportionalPartialPayment(
+    double expectedAmount, double paidAmount, double capitalAllocation,
+    double interestAllocation, double remainingBalance, bool includeInterestIva,
+    ProportionalPartialPaymentAllocation *allocation, QString *error)
+{
     if (!allocation) {
         if (error)
             *error = QStringLiteral("No se recibió dónde guardar la distribución del pago.");
@@ -65,6 +75,7 @@ bool allocateProportionalPartialPayment(
     qint64 paidCents = 0;
     qint64 capitalCents = 0;
     qint64 interestCents = 0;
+    qint64 interestIvaCents = 0;
     qint64 remainingBalanceCents = 0;
     if (!toCents(expectedAmount, &expectedCents)
         || !toCents(paidAmount, &paidCents)
@@ -77,11 +88,22 @@ bool allocateProportionalPartialPayment(
         return false;
     }
 
-    const qint64 pendingCents = capitalCents + interestCents;
+    const qint64 principalAndInterestCents = capitalCents + interestCents;
+    if (includeInterestIva) {
+        if (expectedCents < principalAndInterestCents) {
+            if (error)
+                *error = QStringLiteral(
+                    "El monto esperado no cubre el capital y los intereses de la mensualidad.");
+            return false;
+        }
+        interestIvaCents = expectedCents - principalAndInterestCents;
+    }
+
+    const qint64 pendingCents = principalAndInterestCents + interestIvaCents;
     if (pendingCents <= 0) {
         if (error)
             *error = QStringLiteral(
-                "La mensualidad no tiene capital ni intereses pendientes para distribuir.");
+                "La mensualidad no tiene componentes pendientes para distribuir.");
         return false;
     }
     if (paidCents <= 0 || paidCents > expectedCents || paidCents > pendingCents) {
@@ -91,17 +113,38 @@ bool allocateProportionalPartialPayment(
         return false;
     }
 
-    const qint64 paidCapitalCents =
-        roundedProductRatio(paidCents, capitalCents, pendingCents);
-    const qint64 paidInterestCents = paidCents - paidCapitalCents;
+    qint64 paidCapitalCents = roundedProductRatio(paidCents, capitalCents, pendingCents);
+    qint64 paidInterestCents = 0;
+    qint64 paidInterestIvaCents = 0;
+    if (includeInterestIva) {
+        paidCapitalCents = qMin(paidCapitalCents, capitalCents);
+        const qint64 remainderAfterCapital = paidCents - paidCapitalCents;
+        const qint64 interestAndIvaCents = interestCents + interestIvaCents;
+        if (interestAndIvaCents > 0) {
+            paidInterestCents = roundedProductRatio(
+                remainderAfterCapital, interestCents, interestAndIvaCents);
+        }
+        paidInterestCents = qMin(paidInterestCents, interestCents);
+        paidInterestIvaCents = remainderAfterCapital - paidInterestCents;
+        if (paidInterestIvaCents > interestIvaCents) {
+            paidInterestCents += paidInterestIvaCents - interestIvaCents;
+            paidInterestIvaCents = interestIvaCents;
+        }
+    } else {
+        paidInterestCents = paidCents - paidCapitalCents;
+    }
+
     const qint64 remainingCapitalCents = capitalCents - paidCapitalCents;
     const qint64 remainingInterestCents = interestCents - paidInterestCents;
+    const qint64 remainingInterestIvaCents = interestIvaCents - paidInterestIvaCents;
     const qint64 remainingExpectedCents = expectedCents - paidCents;
     const qint64 updatedBalanceCents = remainingBalanceCents + remainingCapitalCents;
 
     if (paidCapitalCents < 0 || paidCapitalCents > capitalCents
         || paidInterestCents < 0 || paidInterestCents > interestCents
+        || paidInterestIvaCents < 0 || paidInterestIvaCents > interestIvaCents
         || remainingCapitalCents < 0 || remainingInterestCents < 0
+        || remainingInterestIvaCents < 0
         || remainingExpectedCents < 0
         || remainingBalanceCents > kMaximumMoneyCents - remainingCapitalCents) {
         if (error)
@@ -112,9 +155,11 @@ bool allocateProportionalPartialPayment(
 
     allocation->paidCapital = fromCents(paidCapitalCents);
     allocation->paidInterest = fromCents(paidInterestCents);
+    allocation->paidInterestIva = fromCents(paidInterestIvaCents);
     allocation->remainingExpectedAmount = fromCents(remainingExpectedCents);
     allocation->remainingCapital = fromCents(remainingCapitalCents);
     allocation->remainingInterest = fromCents(remainingInterestCents);
+    allocation->remainingInterestIva = fromCents(remainingInterestIvaCents);
     allocation->remainingBalance = fromCents(updatedBalanceCents);
     allocation->remainderRemainingBalance =
         fromCents(updatedBalanceCents - remainingCapitalCents);

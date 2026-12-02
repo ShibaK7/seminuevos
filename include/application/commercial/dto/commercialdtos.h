@@ -50,6 +50,7 @@ struct CommercialPaymentDto
     double capitalAllocation = 0.0;
     double interestAllocation = 0.0;
     double remainingBalance = 0.0;
+    bool vehicleAcquired = false;
     bool isPartial = false;
     bool waived = false;
     QString notes;

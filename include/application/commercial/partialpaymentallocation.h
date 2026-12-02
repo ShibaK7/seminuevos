@@ -10,9 +10,11 @@ struct ProportionalPartialPaymentAllocation
 {
     double paidCapital = 0.0;
     double paidInterest = 0.0;
+    double paidInterestIva = 0.0;
     double remainingExpectedAmount = 0.0;
     double remainingCapital = 0.0;
     double remainingInterest = 0.0;
+    double remainingInterestIva = 0.0;
     double remainingBalance = 0.0;
     double remainderRemainingBalance = 0.0;
 };
@@ -20,6 +22,12 @@ struct ProportionalPartialPaymentAllocation
 bool allocateProportionalPartialPayment(
     double expectedAmount, double paidAmount, double capitalAllocation,
     double interestAllocation, double remainingBalance,
+    ProportionalPartialPaymentAllocation *allocation, QString *error = nullptr);
+
+// Incluye el IVA de intereses como un tercer componente de distribución.
+bool allocateProportionalPartialPayment(
+    double expectedAmount, double paidAmount, double capitalAllocation,
+    double interestAllocation, double remainingBalance, bool includeInterestIva,
     ProportionalPartialPaymentAllocation *allocation, QString *error = nullptr);
 
 // Saldo insoluto que debe quedar en la cuota atrasada tras abonar parcialmente:

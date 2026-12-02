@@ -280,12 +280,16 @@ bool DialogPayment::validate()
     const bool partialPayment = ui->paymentTypeCombo->currentIndex() == 1;
     const bool latePartialPayment =
         partialPayment && ui->paidDateEdit->date() > ui->scheduledDateEdit->date();
+    const bool earlyAcquisitionPartialPayment =
+        partialPayment && m_payment.vehicleAcquired
+        && ui->scheduledDateEdit->date() > ui->paidDateEdit->date();
     if (partialPayment && receivedAmount > 0.0) {
         application::ProportionalPartialPaymentAllocation allocation;
         QString allocationError;
         if (!application::allocateProportionalPartialPayment(
                 m_payment.expectedAmount, receivedAmount, m_payment.capitalAllocation,
                 m_payment.interestAllocation, m_payment.remainingBalance,
+                earlyAcquisitionPartialPayment,
                 &allocation, &allocationError)) {
             ui->receivedAmountError->setText(allocationError);
             valid = false;
@@ -362,11 +366,14 @@ void DialogPayment::submit()
     payment.referenceNumber = ui->referenceNumberEdit->text().trimmed();
     payment.waived = waived;
     if (payment.isPartial) {
+        const bool earlyAcquisitionPartialPayment =
+            payment.vehicleAcquired && payment.scheduledDate > payment.paidDate;
         application::ProportionalPartialPaymentAllocation allocation;
         QString allocationError;
         if (!application::allocateProportionalPartialPayment(
                 payment.expectedAmount, receivedAmount, payment.capitalAllocation,
                 payment.interestAllocation, payment.remainingBalance,
+                earlyAcquisitionPartialPayment,
                 &allocation, &allocationError)) {
             ui->receivedAmountError->setText(allocationError);
             return;
