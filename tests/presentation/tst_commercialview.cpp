@@ -916,7 +916,7 @@ private slots:
         QCOMPARE(submittedPayment.capitalAllocation, 3750.0);
         QCOMPARE(submittedPayment.interestAllocation, 1250.0);
         QCOMPARE(submittedPayment.lateFee, 700.0);
-        QCOMPARE(submittedPayment.remainingBalance, 99200.0);
+        QCOMPARE(submittedPayment.remainingBalance, 96950.0);
         QVERIFY(submittedPayment.notes.contains(QStringLiteral("Pago parcial")));
     }
 
@@ -955,7 +955,7 @@ private slots:
         QCOMPARE(submittedPayment.lateFee, 0.0);
         QCOMPARE(submittedPayment.capitalAllocation, 3750.0);
         QCOMPARE(submittedPayment.interestAllocation, 1250.0);
-        QCOMPARE(submittedPayment.remainingBalance, 98500.0);
+        QCOMPARE(submittedPayment.remainingBalance, 96250.0);
     }
 
     void partialPaymentWaiverTogglePreservesReceivedAmount()
@@ -1554,6 +1554,14 @@ private slots:
             payment.installmentNumber = installment;
             payment.scheduledDate = QDate(2026, 1, 1).addMonths(installment - 1);
             payment.capitalAllocation = capital;
+            if (installment == 2) {
+                payment.paidDate = payment.scheduledDate.addDays(1);
+                payment.isPartial = true;
+                payment.lateFee = 494.24;
+                payment.remainingBalance = 89494.24;
+            } else if (installment == 3) {
+                payment.remainingBalance = 85494.24;
+            }
             details.payments << payment;
         }
 
@@ -1565,7 +1573,7 @@ private slots:
                  QStringLiteral("Saldo Insoluto"));
 
         const QLocale mx(QLocale::Spanish, QLocale::Mexico);
-        const double expectedBalances[] = {100000.0, 95000.0, 89000.0, 85000.0};
+        const double expectedBalances[] = {100000.0, 95000.0, 89494.24, 85494.24};
         for (int row = 0; row < table->rowCount(); ++row) {
             QCOMPARE(table->item(row, 6)->text(),
                      mx.toCurrencyString(expectedBalances[row], QStringLiteral("$"), 2));

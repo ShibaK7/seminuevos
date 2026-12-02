@@ -333,24 +333,6 @@ bool recordLatePartialPayment(QSqlDatabase &db,
     if (!(payment.paidDate > scheduledDate))
         return fail(unavailable);
 
-    application::ProportionalPartialPaymentAllocation allocation;
-    QString allocationError;
-    if (!application::allocateProportionalPartialPayment(
-            expectedAmount, payment.paidAmount, capitalAllocation,
-            interestAllocation, remainingBalance, &allocation, &allocationError)) {
-        return fail(QStringLiteral("No se pudo distribuir el pago parcial: %1")
-                        .arg(allocationError));
-    }
-
-    double outstandingBalance = 0.0;
-    QString balanceError;
-    if (!application::latePartialRemainingBalance(
-            remainingBalance, allocation.remainingExpectedAmount, payment.lateFee,
-            &outstandingBalance, &balanceError)) {
-        return fail(QStringLiteral("No se pudo actualizar el saldo insoluto: %1")
-                        .arg(balanceError));
-    }
-
     QSqlQuery financing(db);
     if (!financing.prepare(QStringLiteral(
             "SELECT fin.interest_rate, EXISTS (SELECT 1 FROM sales s "
@@ -367,6 +349,25 @@ bool recordLatePartialPayment(QSqlDatabase &db,
     const double interestRatePercent = financing.value(0).toDouble();
     const bool includeInterestIva = financing.value(1).toBool();
     financing.finish();
+
+    application::ProportionalPartialPaymentAllocation allocation;
+    QString allocationError;
+    if (!application::allocateProportionalPartialPayment(
+            expectedAmount, payment.paidAmount, capitalAllocation,
+            interestAllocation, remainingBalance, includeInterestIva,
+            &allocation, &allocationError)) {
+        return fail(QStringLiteral("No se pudo distribuir el pago parcial: %1")
+                        .arg(allocationError));
+    }
+
+    double outstandingBalance = 0.0;
+    QString balanceError;
+    if (!application::latePartialRemainingBalance(
+            remainingBalance + capitalAllocation, allocation.paidCapital,
+            payment.lateFee, &outstandingBalance, &balanceError)) {
+        return fail(QStringLiteral("No se pudo actualizar el saldo insoluto: %1")
+                        .arg(balanceError));
+    }
 
     QSqlQuery futurePayments(db);
     if (!futurePayments.prepare(QStringLiteral(

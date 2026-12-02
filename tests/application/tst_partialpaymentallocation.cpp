@@ -109,23 +109,23 @@ private slots:
         QVERIFY(!error.isEmpty());
     }
 
-    void latePartialRemainingBalanceIncludesLateFeeOnce()
+    void latePartialRemainingBalanceSubtractsPaidCapitalAndAddsLateFeeOnce()
     {
         double balance = 0.0;
         QString error;
 
         QVERIFY2(application::latePartialRemainingBalance(
-                     89500.0, 9000.0, 700.0, &balance, &error),
+                     120000.0, 3000.0, 500.0, &balance, &error),
                  qPrintable(error));
-        QCOMPARE(balance, 99200.0);
+        QCOMPARE(balance, 117500.0);
 
         QVERIFY2(application::latePartialRemainingBalance(
-                     89500.0, 9000.0, 0.0, &balance, &error),
+                     120000.0, 3000.0, 0.0, &balance, &error),
                  qPrintable(error));
-        QCOMPARE(balance, 98500.0);
+        QCOMPARE(balance, 117000.0);
 
         QVERIFY(!application::latePartialRemainingBalance(
-            89500.0, 9000.0, 0.001, &balance, &error));
+            120000.0, 120000.01, 0.0, &balance, &error));
         QVERIFY(!error.isEmpty());
     }
 
@@ -154,6 +154,23 @@ private slots:
         QCOMPARE(installments.at(1).capitalAllocation, 500.0);
         QCOMPARE(installments.at(1).expectedAmount, 515.0);
         QCOMPARE(installments.at(1).remainingBalance, 0.0);
+    }
+
+    void recalculatesEachPrincipalFromCurrentBalanceAndPaymentsRemaining()
+    {
+        QList<application::RecalculatedInstallment> installments;
+        QString error;
+
+        QVERIFY2(application::recalculateRemainingInstallments(
+                     100.0, 3, 0.0, false, &installments, &error),
+                 qPrintable(error));
+        QCOMPARE(installments.size(), 3);
+        QCOMPARE(installments.at(0).capitalAllocation, 33.33);
+        QCOMPARE(installments.at(0).remainingBalance, 66.67);
+        QCOMPARE(installments.at(1).capitalAllocation, 33.34);
+        QCOMPARE(installments.at(1).remainingBalance, 33.33);
+        QCOMPARE(installments.at(2).capitalAllocation, 33.33);
+        QCOMPARE(installments.at(2).remainingBalance, 0.0);
     }
 };
 
