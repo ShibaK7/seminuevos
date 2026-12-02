@@ -45,6 +45,7 @@
 #include "presentation/shell/mainwindow.h"
 
 #include <QApplication>
+#include <QDir>
 #include <QFile>
 #include <QFileDialog>
 #include <QFileInfo>
@@ -54,6 +55,7 @@
 #include <QSqlDatabase>
 #include <QSqlError>
 #include <QSqlQuery>
+#include <QStandardPaths>
 #include <QTextStream>
 
 namespace {
@@ -243,6 +245,10 @@ void CompositionRoot::showMain(const application::SessionDto &session)
                                    const application::CommercialPaymentDto &payment) {
                         savePaymentNote(parent, sale, payment);
                     });
+            connect(view, &SaleDetails::extraordinaryPaymentReceiptRequested, this,
+                    [this, parent](const application::CommercialPaymentDto &payment) {
+                        saveExtraordinaryPaymentReceipt(parent, payment);
+                    });
             auto *presenter = new presentation::CommercialSaleDetailsPresenter(
                 *view, *m_commercial, m_runner, folio, role, view);
             view->bind(*presenter);
@@ -305,4 +311,47 @@ void CompositionRoot::savePaymentNote(
         outputPath += QStringLiteral(".pdf");
     if (!PaymentReceiptTemplate::writePdf(html, outputPath, &error))
         QMessageBox::warning(parent, QStringLiteral("Guardar recibo de cobro"), error);
+}
+
+void CompositionRoot::saveExtraordinaryPaymentReceipt(
+    QWidget *parent, const application::CommercialPaymentDto &payment)
+{
+    const QString downloadsDirectory =
+        QStandardPaths::writableLocation(QStandardPaths::DownloadLocation);
+    if (downloadsDirectory.isEmpty()) {
+        QMessageBox::warning(
+            parent, QStringLiteral("Guardar recibo"),
+            QStringLiteral("El pago quedó registrado, pero no se encontró la carpeta de Descargas."));
+        return;
+    }
+
+    QString error;
+    const QString html = PaymentReceiptTemplate::fillTemplate(payment, &error);
+    if (html.isEmpty()) {
+        QMessageBox::warning(
+            parent, QStringLiteral("Guardar recibo"),
+            QStringLiteral("El pago quedó registrado, pero no se pudo generar el recibo: %1")
+                .arg(error));
+        return;
+    }
+
+    const QString fileName =
+        QStringLiteral("recibo_de_pago_%1_%2_extraordinario_%3.pdf")
+            .arg(payment.saleFolio)
+            .arg(payment.installmentNumber)
+            .arg(payment.folio);
+    QString outputPath = QFileDialog::getSaveFileName(
+        parent, QStringLiteral("Guardar comprobante de pago extraordinario"),
+        QDir(downloadsDirectory).filePath(fileName),
+        QStringLiteral("Documento PDF (*.pdf)"));
+    if (outputPath.isEmpty())
+        return;
+    if (QFileInfo(outputPath).suffix().isEmpty())
+        outputPath += QStringLiteral(".pdf");
+    if (!PaymentReceiptTemplate::writePdf(html, outputPath, &error)) {
+        QMessageBox::warning(
+            parent, QStringLiteral("Guardar recibo"),
+            QStringLiteral("El pago quedó registrado, pero no se pudo guardar el recibo: %1")
+                .arg(error));
+    }
 }

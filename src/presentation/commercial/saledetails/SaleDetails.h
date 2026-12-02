@@ -8,6 +8,7 @@
 #include <QWidget>
 
 class DialogPayment;
+class ExtraordinaryPaymentDialog;
 
 QT_BEGIN_NAMESPACE
 namespace Ui {
@@ -33,6 +34,8 @@ public:
     void showNextPaymentEntry(
         const application::CommercialPaymentLookupResultDto &result) override;
     void paymentEntrySaved() override;
+    void extraordinaryPaymentSaved(
+        const application::CommercialPaymentDto &payment) override;
     void showPaymentEntrySaveError(const QString &message) override;
     void showFullSaleDetails(
         const application::CommercialSaleRegistrationDetailsDto &details) override;
@@ -45,6 +48,8 @@ signals:
     void paymentEntrySubmitted(const application::CommercialPaymentDto &payment);
     void paymentPrintRequested(const application::CommercialSaleDetailsDto &sale,
                                const application::CommercialPaymentDto &payment);
+    void extraordinaryPaymentReceiptRequested(
+        const application::CommercialPaymentDto &payment);
     void fullDetailsRequested();
     void fullSaleDetailsLoaded(
         const application::CommercialSaleRegistrationDetailsDto &details);
@@ -62,6 +67,7 @@ private:
     const domain::UserRole m_role;
     QPointer<presentation::CommercialSaleDetailsPresenter> m_presenter;
     QPointer<DialogPayment> m_paymentDialog;
+    QPointer<ExtraordinaryPaymentDialog> m_extraordinaryPaymentDialog;
     application::CommercialSaleDetailsDto m_saleDetails;
 };
 

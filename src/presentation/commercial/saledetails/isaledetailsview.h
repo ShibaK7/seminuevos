@@ -16,6 +16,8 @@ public:
     virtual void showNextPaymentEntry(
         const application::CommercialPaymentLookupResultDto &result) = 0;
     virtual void paymentEntrySaved() = 0;
+    virtual void extraordinaryPaymentSaved(
+        const application::CommercialPaymentDto &payment) = 0;
     virtual void showPaymentEntrySaveError(const QString &message) = 0;
     virtual void showFullSaleDetails(
         const application::CommercialSaleRegistrationDetailsDto &details) = 0;

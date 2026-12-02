@@ -2,6 +2,7 @@
 #include "presentation/commercial/commercialmainview.h"
 #include "presentation/commercial/commercialpresenter.h"
 #include "presentation/commercial/saledetails/dialogpayment/dialogpayment.h"
+#include "presentation/commercial/saledetails/dialogpayment/extraordinarypaymentdialog.h"
 #include "presentation/commercial/saledetails/SaleDetails.h"
 #include "presentation/commercial/saledetails/saledetailspresenter.h"
 #include "presentation/commercial/registration/saledetailsview.h"
@@ -61,9 +62,11 @@ public:
     bool paymentStatusUpdateResult = true;
     int nextPaymentReads = 0;
     int paymentWrites = 0;
+    int extraordinaryPaymentWrites = 0;
     int lastPaymentFolio = -1;
     bool lastWaiverValue = false;
     application::CommercialPaymentDto lastRecordedPayment;
+    application::CommercialExtraordinaryPaymentDto lastExtraordinaryPayment;
 
     QList<application::CommercialSaleDto> search(
         const application::CommercialFilterDto &filter, QString *) override
@@ -154,6 +157,17 @@ public:
             error->clear();
         return true;
     }
+
+    bool recordExtraordinaryPayment(
+        const application::CommercialExtraordinaryPaymentDto &payment,
+        QString *error) override
+    {
+        ++extraordinaryPaymentWrites;
+        lastExtraordinaryPayment = payment;
+        if (error)
+            error->clear();
+        return true;
+    }
 };
 
 void schedulePaymentReceiptSave(const QString &outputPath, bool confirm = true)
@@ -213,6 +227,122 @@ class TstCommercialView : public QObject
     Q_OBJECT
 
 private slots:
+    void extraordinaryPaymentDialogValidatesZeroAmount()
+    {
+        application::CommercialPaymentDto payment;
+        payment.folio = 17;
+        payment.saleFolio = 42;
+        ExtraordinaryPaymentDialog dialog(payment, 3, 1000.0);
+
+        auto *amount = dialog.findChild<QDoubleSpinBox *>(
+            QStringLiteral("extraordinaryReceivedAmount"));
+        auto *date = dialog.findChild<QDateEdit *>(
+            QStringLiteral("extraordinaryPaidDate"));
+        auto *saleFolio = dialog.findChild<QLineEdit *>(
+            QStringLiteral("extraordinarySaleFolio"));
+        auto *receiptNumber = dialog.findChild<QLineEdit *>(
+            QStringLiteral("extraordinaryReceiptNumber"));
+        auto *paymentType = dialog.findChild<QLineEdit *>(
+            QStringLiteral("extraordinaryPaymentType"));
+        auto *method = dialog.findChild<QComboBox *>(
+            QStringLiteral("extraordinaryPaymentMethod"));
+        auto *referenceLabel = dialog.findChild<QLabel *>(
+            QStringLiteral("extraordinaryReferenceNumberLabel"));
+        auto *reference = dialog.findChild<QLineEdit *>(
+            QStringLiteral("extraordinaryReferenceNumber"));
+        auto *validation = dialog.findChild<QLabel *>(
+            QStringLiteral("extraordinaryReceivedAmountError"));
+        QVERIFY(amount);
+        QVERIFY(date);
+        QVERIFY(saleFolio);
+        QVERIFY(receiptNumber);
+        QVERIFY(paymentType);
+        QVERIFY(method);
+        QVERIFY(referenceLabel);
+        QVERIFY(reference);
+        QVERIFY(validation);
+        QCOMPARE(saleFolio->text(), QStringLiteral("42"));
+        QCOMPARE(receiptNumber->text(), QStringLiteral("3"));
+        QCOMPARE(paymentType->text(), QStringLiteral("Pago a Capital Extraordinario"));
+        QVERIFY(saleFolio->isReadOnly());
+        QVERIFY(receiptNumber->isReadOnly());
+        QVERIFY(paymentType->isReadOnly());
+        QCOMPARE(method->currentText(), QStringLiteral("Efectivo"));
+        QVERIFY(referenceLabel->isHidden());
+        QVERIFY(reference->isHidden());
+        method->setCurrentText(QStringLiteral("Transferencia"));
+        QVERIFY(!referenceLabel->isHidden());
+        QVERIFY(!reference->isHidden());
+        reference->setText(QStringLiteral("TR-123"));
+        method->setCurrentText(QStringLiteral("Efectivo"));
+        QVERIFY(referenceLabel->isHidden());
+        QVERIFY(reference->isHidden());
+        QVERIFY(reference->text().isEmpty());
+        method->setCurrentText(QStringLiteral("Transferencia"));
+        reference->setText(QStringLiteral("TR-123"));
+        QCOMPARE(amount->value(), 0.0);
+        QCOMPARE(amount->maximum(), 1000.0);
+        QCOMPARE(date->date(), QDate::currentDate());
+        QCOMPARE(date->minimumDate(), QDate::currentDate().addMonths(-3));
+        QCOMPARE(date->maximumDate(), QDate::currentDate());
+
+        QPushButton *acceptButton = nullptr;
+        for (QPushButton *button : dialog.findChildren<QPushButton *>()) {
+            if (button->text() == QStringLiteral("Aceptar")) {
+                acceptButton = button;
+                break;
+            }
+        }
+        QVERIFY(acceptButton);
+        acceptButton->click();
+        QCOMPARE(validation->text(),
+                 QStringLiteral("El monto recibido debe ser mayor a cero."));
+        QVERIFY(!validation->isHidden());
+
+        amount->setValue(10.0);
+        QVERIFY(validation->isHidden());
+    }
+
+    void extraordinaryPaymentServiceValidatesBeforeWriting()
+    {
+        FakeCommercialReader reader;
+        application::CommercialService service(reader, reader);
+        application::CommercialExtraordinaryPaymentDto payment;
+        payment.payment.folio = 17;
+        payment.payment.saleFolio = 42;
+        payment.paidDate = QDate::currentDate();
+        payment.paidAmount = 0.0;
+        payment.paymentMethod = QStringLiteral("Efectivo");
+
+        QVERIFY(!service.recordExtraordinaryPayment(payment).ok);
+        QCOMPARE(reader.extraordinaryPaymentWrites, 0);
+
+        payment.paidAmount = 1.251;
+        QVERIFY(!service.recordExtraordinaryPayment(payment).ok);
+        QCOMPARE(reader.extraordinaryPaymentWrites, 0);
+
+        payment.paidAmount = 1.25;
+        QVERIFY(service.recordExtraordinaryPayment(payment).ok);
+        QCOMPARE(reader.extraordinaryPaymentWrites, 1);
+        payment.paymentMethod = QStringLiteral("Transferencia");
+        payment.referenceNumber.clear();
+        QVERIFY(!service.recordExtraordinaryPayment(payment).ok);
+        QCOMPARE(reader.extraordinaryPaymentWrites, 1);
+        payment.referenceNumber = QStringLiteral("TR-123");
+        QVERIFY(service.recordExtraordinaryPayment(payment).ok);
+        QCOMPARE(reader.extraordinaryPaymentWrites, 2);
+        QCOMPARE(reader.lastExtraordinaryPayment.paymentMethod,
+                 QStringLiteral("Transferencia"));
+        QCOMPARE(reader.lastExtraordinaryPayment.referenceNumber,
+                 QStringLiteral("TR-123"));
+        payment.paymentMethod = QStringLiteral("Efectivo");
+        payment.referenceNumber.clear();
+        QVERIFY(service.recordExtraordinaryPayment(payment).ok);
+        QCOMPARE(reader.lastExtraordinaryPayment.paymentMethod,
+                 QStringLiteral("Efectivo"));
+        QVERIFY(reader.lastExtraordinaryPayment.referenceNumber.isEmpty());
+    }
+
     void dialogPaymentValidatesAndEmitsPaymentFields()
     {
         application::CommercialPaymentDto payment;

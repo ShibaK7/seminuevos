@@ -2,13 +2,11 @@
 #include "ui_SaleDetails.h"
 
 #include "presentation/commercial/saledetails/dialogpayment/dialogpayment.h"
+#include "presentation/commercial/saledetails/dialogpayment/extraordinarypaymentdialog.h"
 #include "presentation/commercial/saledetails/saledetailspresenter.h"
 
 #include <QAction>
-#include <QDialog>
-#include <QDialogButtonBox>
 #include <QHeaderView>
-#include <QLabel>
 #include <QMenu>
 #include <QMessageBox>
 #include <QPushButton>
@@ -17,7 +15,6 @@
 #include <QtMath>
 #include <QLocale>
 #include <QWidget>
-#include <QVBoxLayout>
 
 #include <algorithm>
 
@@ -240,6 +237,8 @@ void SaleDetails::showSaleDetails(const application::CommercialSaleDetailsDto &d
         };
         setText(ColLetter, QString::number(row + 1));
         ui->paymentsTable->item(row, ColLetter)->setData(Qt::UserRole, payment.folio);
+        ui->paymentsTable->item(row, ColLetter)->setData(
+            Qt::UserRole + 1, outstandingBalance);
         setText(ColStatus, payment.status);
         setText(ColPaymentMethod, payment.paymentMethod);
         setText(ColScheduledDate, displayDate(payment.scheduledDate));
@@ -322,9 +321,19 @@ void SaleDetails::paymentEntrySaved()
         m_paymentDialog->finishSave();
 }
 
+void SaleDetails::extraordinaryPaymentSaved(
+    const application::CommercialPaymentDto &payment)
+{
+    if (m_extraordinaryPaymentDialog)
+        m_extraordinaryPaymentDialog->finishSave();
+    emit extraordinaryPaymentReceiptRequested(payment);
+}
+
 void SaleDetails::showPaymentEntrySaveError(const QString &message)
 {
-    if (m_paymentDialog)
+    if (m_extraordinaryPaymentDialog)
+        m_extraordinaryPaymentDialog->showSaveError(message);
+    else if (m_paymentDialog)
         m_paymentDialog->showSaveError(message);
     else
         showSaleDetailsError(message);
@@ -350,15 +359,70 @@ void SaleDetails::onUpdateFinancingRequested()
 
 void SaleDetails::onAddPaymentRequested()
 {
-    QDialog dialog(this);
-    dialog.setObjectName(QStringLiteral("extraordinaryPaymentDialog"));
-    dialog.setWindowTitle(QStringLiteral("Agregar Pago Extraordinario"));
-    auto *layout = new QVBoxLayout(&dialog);
-    layout->addWidget(new QLabel(QStringLiteral("Funcionalidad pendiente."), &dialog));
-    auto *buttons = new QDialogButtonBox(QDialogButtonBox::Ok, &dialog);
-    connect(buttons, &QDialogButtonBox::accepted, &dialog, &QDialog::accept);
-    layout->addWidget(buttons);
+    const int row = ui->paymentsTable->currentRow();
+    if (row < 0) {
+        QMessageBox::information(this, QStringLiteral("Pago extraordinario"),
+                                 QStringLiteral("Selecciona una mensualidad de la tabla."));
+        return;
+    }
+
+    const QTableWidgetItem *letter = ui->paymentsTable->item(row, ColLetter);
+    const int paymentFolio = letter ? letter->data(Qt::UserRole).toInt() : -1;
+    const auto selected = std::find_if(
+        m_saleDetails.payments.cbegin(), m_saleDetails.payments.cend(),
+        [paymentFolio](const application::CommercialPaymentDto &item) {
+            return item.folio == paymentFolio;
+        });
+    if (selected == m_saleDetails.payments.cend()) {
+        QMessageBox::warning(this, QStringLiteral("Pago extraordinario"),
+                             QStringLiteral("No se encontraron los datos de la mensualidad seleccionada."));
+        return;
+    }
+    if (selected->paidDate.isValid()) {
+        QMessageBox::information(this, QStringLiteral("Pago extraordinario"),
+                                 QStringLiteral("La mensualidad seleccionada ya tiene fecha de pago."));
+        return;
+    }
+
+    const application::CommercialPaymentDto *latestPending = nullptr;
+    for (const application::CommercialPaymentDto &payment : m_saleDetails.payments) {
+        if (payment.paidDate.isValid())
+            continue;
+        if (!latestPending || payment.scheduledDate > latestPending->scheduledDate
+            || (payment.scheduledDate == latestPending->scheduledDate
+                && payment.folio > latestPending->folio)) {
+            latestPending = &payment;
+        }
+    }
+    if (!latestPending) {
+        QMessageBox::information(this, QStringLiteral("Pago extraordinario"),
+                                 QStringLiteral("No existen mensualidades pendientes elegibles."));
+        return;
+    }
+    if (latestPending->folio != selected->folio) {
+        QMessageBox::information(
+            this, QStringLiteral("Pago extraordinario"),
+            QStringLiteral(
+                "Únicamente se permite realizar un pago extraordinario sobre la última mensualidad pendiente."));
+        return;
+    }
+
+    const double outstandingBalance =
+        letter->data(Qt::UserRole + 1).toDouble();
+    if (outstandingBalance <= 0.0) {
+        QMessageBox::information(this, QStringLiteral("Pago extraordinario"),
+                                 QStringLiteral("La mensualidad no tiene saldo insoluto disponible."));
+        return;
+    }
+
+    ExtraordinaryPaymentDialog dialog(
+        *selected, row + 1, outstandingBalance, this);
+    m_extraordinaryPaymentDialog = &dialog;
+    connect(&dialog, &ExtraordinaryPaymentDialog::submitted,
+            m_presenter, &presentation::CommercialSaleDetailsPresenter::
+                              recordExtraordinaryPayment);
     dialog.exec();
+    m_extraordinaryPaymentDialog = nullptr;
 }
 
 void SaleDetails::onPaymentRowDoubleClicked(int row)
