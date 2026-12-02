@@ -17,6 +17,8 @@ public:
                                                    QString *error) = 0;
     virtual bool recordPayment(const CommercialPaymentDto &payment, domain::UserRole role,
                                QString *error) = 0;
+    virtual bool recordExtraordinaryPayment(
+        const CommercialExtraordinaryPaymentDto &payment, QString *error) = 0;
 
 protected:
     CommercialPaymentWriter() = default;

@@ -56,6 +56,16 @@ struct CommercialPaymentDto
     QString notes;
 };
 
+struct CommercialExtraordinaryPaymentDto
+{
+    CommercialPaymentDto payment;
+    QDate paidDate;
+    double paidAmount = 0.0;
+    int displayNumber = 0;
+    QString paymentMethod;
+    QString referenceNumber;
+};
+
 struct CommercialPaymentLookupResultDto
 {
     CommercialPaymentDto payment;

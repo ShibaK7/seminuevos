@@ -75,6 +75,8 @@ private:
     void savePaymentNote(QWidget *parent,
                          const application::CommercialSaleDetailsDto &sale,
                          const application::CommercialPaymentDto &payment);
+    void saveExtraordinaryPaymentReceipt(
+        QWidget *parent, const application::CommercialPaymentDto &payment);
 
     AppSettings m_settings;
     ConnectionPool m_pool;

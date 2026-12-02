@@ -21,6 +21,8 @@ public:
     void loadFullDetails();
     void loadNextPaymentEntry();
     void recordPayment(const application::CommercialPaymentDto &payment);
+    void recordExtraordinaryPayment(
+        const application::CommercialExtraordinaryPaymentDto &payment);
     void setPaymentWaived(int paymentFolio, bool waived);
 
 private:

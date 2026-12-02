@@ -26,6 +26,9 @@ public:
     bool recordPayment(const application::CommercialPaymentDto &payment,
                        domain::UserRole role,
                        QString *error) override;
+    bool recordExtraordinaryPayment(
+        const application::CommercialExtraordinaryPaymentDto &payment,
+        QString *error) override;
 
 private:
     ConnectionPool &m_pool;

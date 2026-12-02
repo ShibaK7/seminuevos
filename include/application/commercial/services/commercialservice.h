@@ -20,6 +20,8 @@ public:
                                                   domain::UserRole role) const;
     CommercialWriteResultDto recordPayment(const CommercialPaymentDto &payment,
                                             domain::UserRole role) const;
+    CommercialWriteResultDto recordExtraordinaryPayment(
+        const CommercialExtraordinaryPaymentDto &payment) const;
 
 private:
     CommercialReader &m_reader;
