@@ -1,6 +1,9 @@
 #include "adapters/persistence/inventory/sqlmaintenancerepository.h"
 
 #include "adapters/persistence/connectionpool.h"
+#include "adapters/persistence/finance/cashledgerwriter.h"
+#include "domain/common/value_objects/moneyamount.h"
+#include "domain/finance/rules/cashflowrules.h"
 
 #include <QSqlDatabase>
 #include <QSqlError>
@@ -102,6 +105,7 @@ application::MaintenanceRepository::AddOutcome SqlMaintenanceRepository::add(
                                       .arg(db.lastError().text());
         } else {
             QString error;
+            QString typeName;
             bool ok = false;
             {
                 QSqlQuery insert(db);
@@ -111,7 +115,8 @@ application::MaintenanceRepository::AddOutcome SqlMaintenanceRepository::add(
                     "payment_method, description) "
                     "VALUES (:folio, :date, :type, CAST(:cost AS NUMERIC(12, 2)), "
                     ":paymentMethod, :description) "
-                    "RETURNING id"));
+                    "RETURNING id, "
+                    "(SELECT name FROM vehicle_maintenance_cat c WHERE c.id = maintenance_type_id)"));
                 insert.bindValue(QStringLiteral(":folio"), record.vehicleFolio());
                 insert.bindValue(QStringLiteral(":date"), record.date());
                 insert.bindValue(QStringLiteral(":type"), record.typeId());
@@ -125,10 +130,12 @@ application::MaintenanceRepository::AddOutcome SqlMaintenanceRepository::add(
                                      ? QVariant(QMetaType::fromType<QString>())
                                      : QVariant(record.description()));
                 ok = insert.exec() && insert.next();
-                if (ok)
+                if (ok) {
                     result.id = insert.value(0).toInt();
-                else
+                    typeName = insert.value(1).toString();
+                } else {
                     error = insert.lastError().text();
+                }
             }
 
             // La unidad tiene renglón en una sola de las dos subtablas: la
@@ -139,6 +146,34 @@ application::MaintenanceRepository::AddOutcome SqlMaintenanceRepository::add(
             if (ok && !result.maintenanceCostTotal)
                 result.maintenanceCostTotal = addToTotal(
                     db, QStringLiteral("vehicle_consignments"), record, &ok, &error);
+
+            // El costo sale de la cuenta de su método, en la misma
+            // transacción: sin saldo no queda ni el mantenimiento ni la suma.
+            if (ok) {
+                cashledger::References references;
+                references.vehicleFolio = record.vehicleFolio();
+                references.maintenanceId = result.id;
+                // Ya validado: el costo es un importe y el método viene elegido.
+                const cashledger::ApplyOutcome paid = cashledger::applyMovements(
+                    db,
+                    domain::CashFlowRules::forMaintenance(
+                        *record.paymentMethod(), *domain::MoneyAmount::toCents(record.cost()),
+                        QStringLiteral("Mantenimiento unidad %1 · %2")
+                            .arg(record.vehicleFolio())
+                            .arg(typeName),
+                        record.date()),
+                    references);
+                if (paid.status == cashledger::ApplyOutcome::Status::Insufficient) {
+                    ok = false;
+                    result.insufficientFunds = true;
+                    result.fundsAccount = paid.account;
+                    result.availableHundredths = paid.available;
+                    error = QStringLiteral("no hay saldo para pagarlo.");
+                } else if (paid.status != cashledger::ApplyOutcome::Status::Applied) {
+                    ok = false;
+                    error = paid.errorMessage;
+                }
+            }
 
             if (!ok) {
                 db.rollback();
@@ -155,8 +190,9 @@ application::MaintenanceRepository::AddOutcome SqlMaintenanceRepository::add(
     }
     if (!result.ok) {
         // Con la conexión ya soltada, una que falló se descarta para que el
-        // reintento abra otra.
-        m_pool.discardThreadConnection();
+        // reintento abra otra. La falta de saldo no dice nada de la conexión.
+        if (!result.insufficientFunds)
+            m_pool.discardThreadConnection();
         result.id = -1;
         result.maintenanceCostTotal.reset();
     }

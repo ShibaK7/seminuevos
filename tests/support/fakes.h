@@ -423,11 +423,21 @@ public:
         return byFolio.value(folio);
     }
 
+    // Simula que la cuenta se quedó sin saldo al guardar (otra sesión lo
+    // gastó después de la revisión del servicio).
+    std::optional<qint64> insufficientAvailable;
+
     AddOutcome add(const domain::MaintenanceRecord &record) override
     {
         AddOutcome outcome;
         if (!failWith.isEmpty()) {
             outcome.errorMessage = failWith;
+            return outcome;
+        }
+        if (insufficientAvailable) {
+            outcome.insufficientFunds = true;
+            outcome.fundsAccount = domain::accountFor(*record.paymentMethod());
+            outcome.availableHundredths = *insufficientAvailable;
             return outcome;
         }
         added << record;
@@ -585,12 +595,14 @@ public:
         return types;
     }
 
-    // El último filtro con que se leyó.
+    // El último filtro con que se leyó y cuántas veces se leyó.
     application::OperationalExpenseFilterDto lastFilter;
+    int listCalls = 0;
     QList<application::OperationalExpenseItemDto> list(
         const application::OperationalExpenseFilterDto &filter, QString *error) override
     {
         lastFilter = filter;
+        ++listCalls;
         if (!failWith.isEmpty()) {
             if (error)
                 *error = failWith;
@@ -640,11 +652,21 @@ public:
         return years;
     }
 
+    // Simula que la cuenta se quedó sin saldo al guardar (otra sesión lo
+    // gastó después de la revisión del servicio).
+    std::optional<qint64> insufficientAvailable;
+
     AddOutcome add(const domain::OperationalExpense &expense) override
     {
         AddOutcome outcome;
         if (!failWith.isEmpty()) {
             outcome.errorMessage = failWith;
+            return outcome;
+        }
+        if (insufficientAvailable) {
+            outcome.insufficientFunds = true;
+            outcome.fundsAccount = domain::accountFor(*expense.paymentMethod());
+            outcome.availableHundredths = *insufficientAvailable;
             return outcome;
         }
         added << expense;
@@ -734,6 +756,11 @@ public:
     void showWarning(const QString &title, const QString &) override { warnings.append(title); }
     QList<QList<int>> shownYears;
     void showYears(const QList<int> &years) override { shownYears.append(years); }
+    QList<QList<application::CashBalanceDto>> shownBalances;
+    void showBalances(const QList<application::CashBalanceDto> &balances) override
+    {
+        shownBalances.append(balances);
+    }
     QList<application::MonthlyExpenseSummaryDto> shownSummaries;
     void showMonthlySummary(const application::MonthlyExpenseSummaryDto &summary) override
     {

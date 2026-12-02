@@ -61,6 +61,7 @@ FinanceView::FinanceView(QWidget *parent)
     for (QWidget *card : {static_cast<QWidget *>(ui->totalExpensesCard),
                           static_cast<QWidget *>(ui->bankCard),
                           static_cast<QWidget *>(ui->pettyCashCard),
+                          static_cast<QWidget *>(ui->safeCard),
                           static_cast<QWidget *>(ui->expensesCard)})
         formsupport::applyFloatingShadow(card);
 
@@ -251,6 +252,42 @@ void FinanceView::showMonthlySummary(const application::MonthlyExpenseSummaryDto
         label->setProperty("trend", trend);
         label->style()->unpolish(label);
         label->style()->polish(label);
+    }
+}
+
+void FinanceView::showBalances(const QList<application::CashBalanceDto> &balances)
+{
+    const QLocale locale(QLocale::Spanish, QLocale::Mexico);
+    for (const application::CashBalanceDto &balance : balances) {
+        QLabel *amount = nullptr;
+        QLabel *state = nullptr;
+        switch (balance.account) {
+        case domain::CashAccount::PettyCash:
+            amount = ui->pettyCashAmount;
+            state = ui->pettyCashCount;
+            break;
+        case domain::CashAccount::Bank:
+            amount = ui->bankAmount;
+            state = ui->bankCount;
+            break;
+        case domain::CashAccount::Safe:
+            amount = ui->safeAmount;
+            state = ui->safeCount;
+            break;
+        }
+        // Centésimos enteros: se convierten solo para mostrarse.
+        amount->setText(
+            QStringLiteral("$%1").arg(locale.toString(balance.hundredths / 100.0, 'f', 2)));
+        // Sin saldo inicial el $0.00 no es un saldo real: se dice por qué.
+        if (!balance.opened)
+            state->setText(QStringLiteral("Sin saldo inicial"));
+        else if (balance.updatedAt.isValid())
+            state->setText(balance.updatedAt.toString(QStringLiteral("dd/MM/yyyy")));
+        else
+            state->clear();
+        state->setToolTip(balance.opened ? QStringLiteral("Último movimiento")
+                                         : QStringLiteral("El Administrador lo captura en "
+                                                          "Configuraciones"));
     }
 }
 

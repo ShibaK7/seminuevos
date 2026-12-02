@@ -19,6 +19,7 @@ QT_END_NAMESPACE
 namespace presentation {
 class InventoryPresenter;
 class CommercialPresenter;
+class FinancePresenter;
 }
 
 class InventoryView;
@@ -78,6 +79,11 @@ public:
     // registros que haga el asistente.
     void bindInventory(presentation::InventoryPresenter &presenter);
     void bindCommercial(presentation::CommercialPresenter &presenter);
+    // Conecta la página de Finanzas con su presenter, y hace que entrar desde
+    // el menú lateral la vuelva a leer: sus saldos los mueven Configuraciones,
+    // las compras, las ventas y otras sesiones, y la página no se entera de
+    // ninguno (mismo criterio que Configuraciones).
+    void bindFinance(presentation::FinancePresenter &presenter);
 
     // La página Configuraciones (US-07.1). La raíz de composición la arma
     // solo si el rol la puede ver; sin ella, el menú no muestra el módulo.

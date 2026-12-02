@@ -1,7 +1,9 @@
 #include "application/finance/services/operationalexpenseservice.h"
 
 #include "domain/finance/model/operationalexpense.h"
+#include "domain/finance/rules/cashmovementpolicy.h"
 #include "domain/finance/rules/financeaccess.h"
+#include "domain/finance/value_objects/cashaccount.h"
 #include "domain/finance/value_objects/expensetrend.h"
 
 #include <QDate>
@@ -21,8 +23,10 @@ bool canUseFinance(domain::UserRole role)
 } // namespace
 
 OperationalExpenseService::OperationalExpenseService(OperationalExpenseRepository &expenses,
+                                                     CashLedger &cash,
                                                      ExpenseReceiptGenerator &receipts)
     : m_expenses(expenses)
+    , m_cash(cash)
     , m_receipts(receipts)
 {
 }
@@ -72,10 +76,13 @@ OperationalExpenseListResult OperationalExpenseService::list(
     if (error.isEmpty())
         result.summary.previousTotal =
             m_expenses.totalBetween(evaluated.addMonths(-1), evaluated, &error);
+    if (error.isEmpty())
+        result.balances = m_cash.balances(&error);
     if (!error.isEmpty()) {
         result.status = Status::Failed;
         result.items.clear();
         result.years.clear();
+        result.balances.clear();
         result.errorMessage = error;
         return result;
     }
@@ -115,7 +122,46 @@ OperationalExpenseAddResult OperationalExpenseService::add(
         return result;
     }
 
+    // Antes de tocar la base: la cuenta del método de pago debe estar abierta
+    // y alcanzar para el total. Es solo para avisar en el formulario; el
+    // adaptador lo vuelve a comprobar al guardar, por si otra sesión gastó
+    // ese dinero mientras tanto.
+    const domain::CashAccount account = domain::accountFor(*entity.paymentMethod());
+    QString error;
+    const QList<CashBalanceDto> balances = m_cash.balances(&error);
+    if (!error.isEmpty()) {
+        result.status = Status::Failed;
+        result.errorMessage = QStringLiteral("No se pudieron leer los saldos: %1").arg(error);
+        return result;
+    }
+    for (const CashBalanceDto &balance : balances) {
+        if (balance.account != account)
+            continue;
+        domain::ValidationResult funds;
+        if (!balance.opened)
+            funds.addError(QStringLiteral("paymentMethod"),
+                           QStringLiteral("%1 no tiene saldo inicial: el Administrador lo captura "
+                                          "en Configuraciones.")
+                               .arg(domain::displayLabel(account)));
+        else if (balance.hundredths < entity.amounts()->totalCents())
+            funds.addError(QStringLiteral("paymentMethod"),
+                           domain::CashMovementPolicy::insufficientFundsMessage(
+                               account, balance.hundredths));
+        if (!funds.isValid()) {
+            result.status = Status::Rejected;
+            result.validation = funds;
+            return result;
+        }
+    }
+
     const OperationalExpenseRepository::AddOutcome outcome = m_expenses.add(entity);
+    if (outcome.insufficientFunds) {
+        result.status = Status::Rejected;
+        result.validation.addError(QStringLiteral("paymentMethod"),
+                                   domain::CashMovementPolicy::insufficientFundsMessage(
+                                       outcome.fundsAccount, outcome.availableHundredths));
+        return result;
+    }
     if (!outcome.ok) {
         result.status = Status::Failed;
         result.errorMessage = outcome.errorMessage;

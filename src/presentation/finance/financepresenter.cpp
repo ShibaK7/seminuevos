@@ -46,6 +46,7 @@ void FinancePresenter::reload()
                 m_view.showExpenses(m_items);
                 m_view.showYears(result.years);
                 m_view.showMonthlySummary(result.summary);
+                m_view.showBalances(result.balances);
                 break;
             case Status::Denied:
                 // El menú no se ve para este rol: no hay a quién avisarle.

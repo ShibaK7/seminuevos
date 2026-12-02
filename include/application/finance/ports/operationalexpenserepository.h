@@ -3,6 +3,7 @@
 
 #include "application/finance/dto/financedtos.h"
 #include "domain/finance/model/operationalexpense.h"
+#include "domain/finance/value_objects/cashaccount.h"
 
 #include <QDate>
 #include <QList>
@@ -38,9 +39,18 @@ public:
     {
         bool ok = false;
         int folio = -1;
+        // La cuenta del método de pago no alcanzó para el total: no se guardó
+        // nada. `fundsAccount` y `availableHundredths` dicen cuál y cuánto
+        // tenía.
+        bool insufficientFunds = false;
+        domain::CashAccount fundsAccount = domain::CashAccount::PettyCash;
+        qint64 availableHundredths = 0;
         QString errorMessage;
     };
-    // Guarda un gasto ya validado, con la descripción de su tipo.
+    // Guarda un gasto ya validado, con la descripción de su tipo, y en la
+    // misma transacción saca su total de la cuenta de su método de pago
+    // (Caja Chica o Cantidad Banco), ligado al gasto por su folio. Todo o
+    // nada: sin saldo no se guarda el gasto.
     virtual AddOutcome add(const domain::OperationalExpense &expense) = 0;
 
     // Reemplaza la factura del gasto `folio`, ya validada. Sin factura guarda

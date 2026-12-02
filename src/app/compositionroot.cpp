@@ -209,8 +209,6 @@ bool CompositionRoot::start()
     m_commercialReader = std::make_unique<SqlCommercial>(pool);
     m_commercial = std::make_unique<application::CommercialService>(*m_commercialReader, *m_commercialReader);
     m_expenseRepository = std::make_unique<SqlOperationalExpenseRepository>(pool);
-    m_expenses = std::make_unique<application::OperationalExpenseService>(*m_expenseRepository,
-                                                                       m_expenseReceipts);
     m_settingsRepository = std::make_unique<SqlSettingsRepository>(pool);
     m_systemSettings = std::make_unique<application::SystemSettingsService>(*m_settingsRepository);
     m_userAccounts = std::make_unique<SqlUserAccountRepository>(pool);
@@ -218,6 +216,8 @@ bool CompositionRoot::start()
         std::make_unique<application::UserAdministrationService>(*m_userAccounts, m_hasher);
     m_cashLedger = std::make_unique<SqlCashLedger>(pool);
     m_cashLedgerService = std::make_unique<application::CashLedgerService>(*m_cashLedger);
+    m_expenses = std::make_unique<application::OperationalExpenseService>(
+        *m_expenseRepository, *m_cashLedger, m_expenseReceipts);
 
     m_login = std::make_unique<LoginWindow>();
     m_login->installEventFilter(new LoginCloseWatcher(m_login.get()));
@@ -282,7 +282,7 @@ void CompositionRoot::showMain(const application::SessionDto &session)
         if (financeAvailable) {
             auto *finance = new presentation::FinancePresenter(
                 mainWindow->financeView(), *m_expenses, m_runner, session.role, mainWindow);
-            mainWindow->financeView().bind(*finance);
+            mainWindow->bindFinance(*finance);
             finance->reload();
         }
 

@@ -128,9 +128,10 @@ seminuevos/
 │   │   │   ├── auth/                sqluserdirectory (usuarios), devseeder (usuarios de prueba, solo desarrollo)
 │   │   │   ├── common/              sqlcounterpartydirectory (búsqueda y actualización de personas compartidas)
 │   │   │   ├── schemaupgrade         Pone al día una base creada con un init-db/ anterior (users.active, last_login,
-│   │   │   │                        cuentas de dinero, método del enganche)
+│   │   │   │                        cuentas de dinero, método del enganche, cash_movements.expense_folio y maintenance_id)
 │   │   │   ├── finance/             sqloperationalexpenserepository (gastos operativos, su catálogo, años y
-│   │   │   │                        totales por mes), cashledgerwriter (aplica movimientos dentro de la
+│   │   │   │                        totales por mes; el alta saca el total de Caja Chica o Cantidad Banco en
+│   │   │   │                        la misma transacción), cashledgerwriter (aplica movimientos dentro de la
 │   │   │   │                        transacción de quien llama, solo si hay saldo), sqlcashledger (el puerto
 │   │   │   │                        cashledger)
 │   │   │   ├── settings/            settingskeys (llaves de global_configurations), activeadministrator (quien

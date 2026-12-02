@@ -27,7 +27,9 @@ class AddExpenseDialog;
 // Vista pasiva de FinancePresenter (IFinanceView): pinta los gastos que le da
 // el presenter, abre el formulario de alta (AddExpenseDialog) y avisa lo que
 // el usuario cambia en la tabla y en los filtros de Periodo y Año (los dos
-// con "Todo"). Las tarjetas Banco y Caja Chica todavía no hacen nada.
+// con "Todo"). Las tarjetas Banco, Caja Chica y Caja Fuerte muestran el saldo
+// vigente de su cuenta (cash_accounts); aquí solo se leen, se mueven en
+// Configuraciones.
 //
 // En la tabla solo se editan dos cosas: la casilla Factura (con un clic) y el
 // No. Factura (con doble clic), este último solo si su Factura está marcada;
@@ -65,6 +67,7 @@ public:
     void showWarning(const QString &title, const QString &message) override;
     void showYears(const QList<int> &years) override;
     void showMonthlySummary(const application::MonthlyExpenseSummaryDto &summary) override;
+    void showBalances(const QList<application::CashBalanceDto> &balances) override;
 
     // Lo elegido en Periodo y Año.
     application::OperationalExpenseFilterDto filter() const;

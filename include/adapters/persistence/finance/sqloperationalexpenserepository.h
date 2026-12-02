@@ -8,6 +8,10 @@ class ConnectionPool;
 // Adaptador del puerto OperationalExpenseRepository sobre operational_expenses
 // y operational_expense_cat.
 //
+// Al dar de alta, el total sale de Caja Chica o de Cantidad Banco (según el
+// método de pago) con cashledger::applyMovements, dentro de la misma
+// transacción del INSERT; el movimiento queda ligado por expense_folio.
+//
 // La descripción del gasto se copia del tipo dentro del mismo INSERT: así lo
 // guardado es lo que decía el catálogo al darlo de alta, aunque el catálogo
 // cambie después, y un tipo que ya no existe hace fallar el INSERT por su

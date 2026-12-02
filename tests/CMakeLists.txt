@@ -113,7 +113,7 @@ seminuevos_add_test(tst_maintenanceservice
 )
 
 seminuevos_add_test(tst_operationalexpenseservice
-    SOURCES application/tst_operationalexpenseservice.cpp support/fakes.h
+    SOURCES application/tst_operationalexpenseservice.cpp support/fakes.h support/cashfakes.h
     LIBS seminuevos_application
 )
 
@@ -183,7 +183,7 @@ seminuevos_add_test(tst_maintenancehistorypresenter
 )
 
 seminuevos_add_test(tst_financepresenter
-    SOURCES presentation/tst_financepresenter.cpp support/fakes.h
+    SOURCES presentation/tst_financepresenter.cpp support/fakes.h support/cashfakes.h
     LIBS seminuevos_presentation
 )
 
@@ -223,7 +223,7 @@ seminuevos_add_test(tst_addmaintenancedialog
 
 # El formulario de alta de gastos y la tabla de Finanzas.
 seminuevos_add_test(tst_addexpensedialog
-    SOURCES presentation/tst_addexpensedialog.cpp support/fakes.h
+    SOURCES presentation/tst_addexpensedialog.cpp support/fakes.h support/cashfakes.h
     LIBS seminuevos_views
 )
 

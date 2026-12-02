@@ -352,12 +352,18 @@ CREATE TABLE cash_movements (
     user_id INTEGER REFERENCES users(id),
     transfer_id INTEGER,
     vehicle_folio INTEGER REFERENCES vehicles(folio) ON DELETE SET NULL,
-    sale_folio INTEGER REFERENCES sales(folio) ON DELETE SET NULL
+    sale_folio INTEGER REFERENCES sales(folio) ON DELETE SET NULL,
+    -- El gasto operativo (Finanzas) que causó el movimiento.
+    expense_folio INTEGER REFERENCES operational_expenses(folio) ON DELETE SET NULL,
+    -- El mantenimiento del historial de una unidad que causó el movimiento.
+    maintenance_id INTEGER REFERENCES vehicle_maintenance(id) ON DELETE SET NULL
 );
 
 CREATE INDEX idx_cash_movements_account ON cash_movements (account, created_at);
 CREATE INDEX idx_cash_movements_vehicle ON cash_movements (vehicle_folio);
 CREATE INDEX idx_cash_movements_sale ON cash_movements (sale_folio);
+CREATE INDEX idx_cash_movements_expense ON cash_movements (expense_folio);
+CREATE INDEX idx_cash_movements_maintenance ON cash_movements (maintenance_id);
 
 -- ===========================================================================
 -- 6. ÍNDICES QUE NO SALEN GRATIS DE UN PK/UNIQUE

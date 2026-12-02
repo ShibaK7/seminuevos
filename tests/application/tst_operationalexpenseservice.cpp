@@ -3,6 +3,7 @@
 // pide el número cuando la casilla queda marcada.
 
 #include "application/finance/services/operationalexpenseservice.h"
+#include "cashfakes.h"
 #include "fakes.h"
 
 #include <QtTest>
@@ -10,6 +11,15 @@
 namespace {
 
 constexpr domain::UserRole kAdmin = domain::UserRole::Admin;
+
+// Caja Chica y Cantidad Banco abiertas, con $100,000.00 cada una.
+fakes::InMemoryCashLedger funded()
+{
+    fakes::InMemoryCashLedger cash;
+    cash.setBalance(domain::CashAccount::PettyCash, 10000000);
+    cash.setBalance(domain::CashAccount::Bank, 10000000);
+    return cash;
+}
 
 application::NewOperationalExpenseDto captured()
 {
@@ -34,8 +44,9 @@ private slots:
     {
         fakes::InMemoryOperationalExpenseRepository repository;
         repository.nextFolio = 41;
+        fakes::InMemoryCashLedger cash = funded();
         fakes::FakeExpenseReceiptGenerator receipts;
-        const application::OperationalExpenseService service(repository, receipts);
+        const application::OperationalExpenseService service(repository, cash, receipts);
 
         const application::OperationalExpenseAddResult result = service.add(captured(), kAdmin);
 
@@ -49,8 +60,9 @@ private slots:
     void addRejectsWithoutTouchingTheDatabase()
     {
         fakes::InMemoryOperationalExpenseRepository repository;
+        fakes::InMemoryCashLedger cash = funded();
         fakes::FakeExpenseReceiptGenerator receipts;
-        const application::OperationalExpenseService service(repository, receipts);
+        const application::OperationalExpenseService service(repository, cash, receipts);
         application::NewOperationalExpenseDto dto = captured();
         dto.expenseTypeId.reset();
         dto.invoiceNumber.clear();
@@ -67,8 +79,9 @@ private slots:
     {
         fakes::InMemoryOperationalExpenseRepository repository;
         repository.failWith = QStringLiteral("sin conexión");
+        fakes::InMemoryCashLedger cash = funded();
         fakes::FakeExpenseReceiptGenerator receipts;
-        const application::OperationalExpenseService service(repository, receipts);
+        const application::OperationalExpenseService service(repository, cash, receipts);
 
         const application::OperationalExpenseAddResult result = service.add(captured(), kAdmin);
 
@@ -81,8 +94,9 @@ private slots:
         fakes::InMemoryOperationalExpenseRepository repository;
         repository.items << application::OperationalExpenseItemDto{};
         repository.items.first().folio = 5;
+        fakes::InMemoryCashLedger cash = funded();
         fakes::FakeExpenseReceiptGenerator receipts;
-        const application::OperationalExpenseService service(repository, receipts);
+        const application::OperationalExpenseService service(repository, cash, receipts);
 
         const auto result = service.updateInvoice(5, true, QStringLiteral("  "), kAdmin);
 
@@ -98,8 +112,9 @@ private slots:
         item.hasInvoice = true;
         item.invoiceNumber = QStringLiteral("F-1");
         repository.items << item;
+        fakes::InMemoryCashLedger cash = funded();
         fakes::FakeExpenseReceiptGenerator receipts;
-        const application::OperationalExpenseService service(repository, receipts);
+        const application::OperationalExpenseService service(repository, cash, receipts);
 
         const auto result = service.updateInvoice(5, false, QStringLiteral("F-1"), kAdmin);
 
@@ -114,8 +129,9 @@ private slots:
         application::OperationalExpenseItemDto item;
         item.folio = 5;
         repository.items << item;
+        fakes::InMemoryCashLedger cash = funded();
         fakes::FakeExpenseReceiptGenerator receipts;
-        const application::OperationalExpenseService service(repository, receipts);
+        const application::OperationalExpenseService service(repository, cash, receipts);
         const domain::UserRole seller = domain::UserRole::SalesAgent;
 
         QCOMPARE(service.formLookups(seller).status,
@@ -134,8 +150,9 @@ private slots:
     void theReceiptIsGeneratedOnlyForTheAdmin()
     {
         fakes::InMemoryOperationalExpenseRepository repository;
+        fakes::InMemoryCashLedger cash = funded();
         fakes::FakeExpenseReceiptGenerator receipts;
-        const application::OperationalExpenseService service(repository, receipts);
+        const application::OperationalExpenseService service(repository, cash, receipts);
         application::OperationalExpenseItemDto item;
         item.folio = 3;
 
@@ -151,13 +168,14 @@ private slots:
     void listBringsTheYearsMostRecentFirstWithTheCurrentOne()
     {
         fakes::InMemoryOperationalExpenseRepository repository;
+        fakes::InMemoryCashLedger cash = funded();
         fakes::FakeExpenseReceiptGenerator receipts;
         for (const QDate &date : {QDate(2022, 3, 1), QDate(2024, 5, 2), QDate(2022, 9, 9)}) {
             application::OperationalExpenseItemDto item;
             item.date = date;
             repository.items << item;
         }
-        const application::OperationalExpenseService service(repository, receipts);
+        const application::OperationalExpenseService service(repository, cash, receipts);
 
         const auto result = service.list({}, kAdmin);
 
@@ -170,8 +188,9 @@ private slots:
     void anEmptyBaseStillHasTheCurrentYear()
     {
         fakes::InMemoryOperationalExpenseRepository repository;
+        fakes::InMemoryCashLedger cash = funded();
         fakes::FakeExpenseReceiptGenerator receipts;
-        const application::OperationalExpenseService service(repository, receipts);
+        const application::OperationalExpenseService service(repository, cash, receipts);
 
         QCOMPARE(service.list({}, kAdmin).years, QList<int>{QDate::currentDate().year()});
     }
@@ -179,9 +198,10 @@ private slots:
     void failingToReadTheYearsFailsTheList()
     {
         fakes::InMemoryOperationalExpenseRepository repository;
+        fakes::InMemoryCashLedger cash = funded();
         fakes::FakeExpenseReceiptGenerator receipts;
         repository.failYearsWith = QStringLiteral("sin conexión");
-        const application::OperationalExpenseService service(repository, receipts);
+        const application::OperationalExpenseService service(repository, cash, receipts);
 
         const auto result = service.list({}, kAdmin);
 
@@ -193,13 +213,14 @@ private slots:
     void theFilterReachesTheRepositoryAndFiltersTheRows()
     {
         fakes::InMemoryOperationalExpenseRepository repository;
+        fakes::InMemoryCashLedger cash = funded();
         fakes::FakeExpenseReceiptGenerator receipts;
         for (const QDate &date : {QDate(2025, 3, 5), QDate(2025, 4, 1), QDate(2024, 3, 9)}) {
             application::OperationalExpenseItemDto item;
             item.date = date;
             repository.items << item;
         }
-        const application::OperationalExpenseService service(repository, receipts);
+        const application::OperationalExpenseService service(repository, cash, receipts);
 
         application::OperationalExpenseFilterDto march2025;
         march2025.month = 3;
@@ -220,6 +241,7 @@ private slots:
     void theSummaryComparesTheFilteredMonthWithThePreviousOne()
     {
         fakes::InMemoryOperationalExpenseRepository repository;
+        fakes::InMemoryCashLedger cash = funded();
         fakes::FakeExpenseReceiptGenerator receipts;
         const QList<std::pair<QDate, double>> rows = {
             {QDate(2025, 3, 5), 600.0}, {QDate(2025, 3, 31), 600.0},
@@ -230,7 +252,7 @@ private slots:
             item.total = total;
             repository.items << item;
         }
-        const application::OperationalExpenseService service(repository, receipts);
+        const application::OperationalExpenseService service(repository, cash, receipts);
         application::OperationalExpenseFilterDto march2025;
         march2025.month = 3;
         march2025.year = 2025;
@@ -248,12 +270,13 @@ private slots:
     void withTodoTheSummaryIsTheCurrentMonth()
     {
         fakes::InMemoryOperationalExpenseRepository repository;
+        fakes::InMemoryCashLedger cash = funded();
         fakes::FakeExpenseReceiptGenerator receipts;
         application::OperationalExpenseItemDto item;
         item.date = QDate::currentDate();
         item.total = 500.0;
         repository.items << item;
-        const application::OperationalExpenseService service(repository, receipts);
+        const application::OperationalExpenseService service(repository, cash, receipts);
         // Solo el mes: falta el año, así que la tarjeta sigue en el mes actual.
         application::OperationalExpenseFilterDto onlyMonth;
         onlyMonth.month = 1;
@@ -266,12 +289,133 @@ private slots:
         }
     }
 
+    void listBringsTheThreeBalances()
+    {
+        fakes::InMemoryOperationalExpenseRepository repository;
+        fakes::InMemoryCashLedger cash = funded();
+        fakes::FakeExpenseReceiptGenerator receipts;
+        cash.setBalance(domain::CashAccount::Bank, 1500050);
+        const application::OperationalExpenseService service(repository, cash, receipts);
+
+        const auto result = service.list({}, kAdmin);
+
+        QCOMPARE(result.balances.size(), 3);
+        for (const application::CashBalanceDto &balance : result.balances) {
+            if (balance.account == domain::CashAccount::Bank)
+                QCOMPARE(balance.hundredths, 1500050);
+        }
+    }
+
+    void failingToReadTheBalancesFailsTheList()
+    {
+        fakes::InMemoryOperationalExpenseRepository repository;
+        fakes::InMemoryCashLedger cash = funded();
+        fakes::FakeExpenseReceiptGenerator receipts;
+        cash.failure = QStringLiteral("sin conexión");
+        const application::OperationalExpenseService service(repository, cash, receipts);
+
+        const auto result = service.list({}, kAdmin);
+
+        QCOMPARE(result.status, application::OperationalExpenseListResult::Status::Failed);
+        QVERIFY(result.balances.isEmpty());
+    }
+
+    // --- Saldo de la cuenta ---
+
+    void anExpenseLargerThanTheAccountIsRejectedWithoutSaving()
+    {
+        fakes::InMemoryOperationalExpenseRepository repository;
+        fakes::InMemoryCashLedger cash = funded();
+        cash.setBalance(domain::CashAccount::Bank, 100000); // $1,000.00
+        fakes::FakeExpenseReceiptGenerator receipts;
+        const application::OperationalExpenseService service(repository, cash, receipts);
+
+        // Total 1,160.00 por transferencia: sale de Cantidad Banco.
+        const auto result = service.add(captured(), kAdmin);
+
+        QCOMPARE(result.status, application::OperationalExpenseAddResult::Status::Rejected);
+        QCOMPARE(result.validation.fields(), QStringList{QStringLiteral("paymentMethod")});
+        QVERIFY(result.validation.joinedMessages().contains(QStringLiteral("Cantidad Banco")));
+        QVERIFY(repository.added.isEmpty());
+    }
+
+    void anExactBalanceIsEnough()
+    {
+        fakes::InMemoryOperationalExpenseRepository repository;
+        fakes::InMemoryCashLedger cash = funded();
+        cash.setBalance(domain::CashAccount::Bank, 116000);
+        fakes::FakeExpenseReceiptGenerator receipts;
+        const application::OperationalExpenseService service(repository, cash, receipts);
+
+        QCOMPARE(service.add(captured(), kAdmin).status,
+                 application::OperationalExpenseAddResult::Status::Saved);
+    }
+
+    void anAccountWithoutOpeningBalanceIsRejected()
+    {
+        fakes::InMemoryOperationalExpenseRepository repository;
+        fakes::InMemoryCashLedger cash; // Caja Chica y Cantidad Banco sin abrir.
+        fakes::FakeExpenseReceiptGenerator receipts;
+        const application::OperationalExpenseService service(repository, cash, receipts);
+
+        const auto result = service.add(captured(), kAdmin);
+
+        QCOMPARE(result.status, application::OperationalExpenseAddResult::Status::Rejected);
+        QVERIFY(result.validation.joinedMessages().contains(QStringLiteral("saldo inicial")));
+        QVERIFY(repository.added.isEmpty());
+    }
+
+    void cashGoesToPettyCash()
+    {
+        fakes::InMemoryOperationalExpenseRepository repository;
+        fakes::InMemoryCashLedger cash = funded();
+        cash.setBalance(domain::CashAccount::PettyCash, 0);
+        fakes::FakeExpenseReceiptGenerator receipts;
+        const application::OperationalExpenseService service(repository, cash, receipts);
+        application::NewOperationalExpenseDto dto = captured();
+        dto.paymentMethod = domain::PaymentMethod::Efectivo;
+
+        const auto result = service.add(dto, kAdmin);
+
+        QCOMPARE(result.status, application::OperationalExpenseAddResult::Status::Rejected);
+        QVERIFY(result.validation.joinedMessages().contains(QStringLiteral("Caja Chica")));
+    }
+
+    void runningOutOfFundsWhileSavingIsRejected()
+    {
+        fakes::InMemoryOperationalExpenseRepository repository;
+        repository.insufficientAvailable = 5000;
+        fakes::InMemoryCashLedger cash = funded();
+        fakes::FakeExpenseReceiptGenerator receipts;
+        const application::OperationalExpenseService service(repository, cash, receipts);
+
+        const auto result = service.add(captured(), kAdmin);
+
+        QCOMPARE(result.status, application::OperationalExpenseAddResult::Status::Rejected);
+        QCOMPARE(result.validation.fields(), QStringList{QStringLiteral("paymentMethod")});
+        QVERIFY(result.validation.joinedMessages().contains(QStringLiteral("$50.00")));
+    }
+
+    void failingToReadTheBalancesFailsTheAdd()
+    {
+        fakes::InMemoryOperationalExpenseRepository repository;
+        fakes::InMemoryCashLedger cash = funded();
+        cash.failure = QStringLiteral("sin conexión");
+        fakes::FakeExpenseReceiptGenerator receipts;
+        const application::OperationalExpenseService service(repository, cash, receipts);
+
+        QCOMPARE(service.add(captured(), kAdmin).status,
+                 application::OperationalExpenseAddResult::Status::Failed);
+        QVERIFY(repository.added.isEmpty());
+    }
+
     void lookupsReportADatabaseFailure()
     {
         fakes::InMemoryOperationalExpenseRepository repository;
         repository.failWith = QStringLiteral("sin conexión");
+        fakes::InMemoryCashLedger cash = funded();
         fakes::FakeExpenseReceiptGenerator receipts;
-        const application::OperationalExpenseService service(repository, receipts);
+        const application::OperationalExpenseService service(repository, cash, receipts);
 
         QCOMPARE(service.formLookups(kAdmin).status, application::ExpenseFormLookupsResult::Status::Failed);
         QCOMPARE(service.list({}, kAdmin).status, application::OperationalExpenseListResult::Status::Failed);

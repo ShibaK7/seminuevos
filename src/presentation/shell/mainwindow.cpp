@@ -5,6 +5,8 @@
 #include "presentation/inventory/inventoryview.h"
 #include "presentation/commercial/commercialmainview.h"
 #include "presentation/commercial/commercialpresenter.h"
+#include "presentation/finance/financepresenter.h"
+#include "presentation/finance/financeview.h"
 #include "presentation/commercial/saledetails/SaleDetails.h"
 #include "presentation/commercial/registration/saledetailsview.h"
 #include "presentation/inventory/record/vehiclerecordview.h"
@@ -139,6 +141,15 @@ void MainWindow::bindInventory(presentation::InventoryPresenter &presenter)
 void MainWindow::bindCommercial(presentation::CommercialPresenter &presenter)
 {
     ui->commercial_main_view->bind(presenter);
+}
+
+void MainWindow::bindFinance(presentation::FinancePresenter &presenter)
+{
+    ui->financePage->bind(presenter);
+    // Después del cambio de página (conectado en el constructor): la lectura
+    // corre fuera del hilo de la interfaz y repinta al llegar.
+    connect(ui->financeItem, &QPushButton::clicked, &presenter,
+            &presentation::FinancePresenter::reload);
 }
 
 void MainWindow::setSaleDetailsFactory(SaleDetailsFactory factory)

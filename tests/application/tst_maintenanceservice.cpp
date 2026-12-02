@@ -147,6 +147,51 @@ private slots:
         QVERIFY(m_maintenances.added.isEmpty());
     }
 
+    // --- Saldo de la cuenta ---
+
+    void aCostLargerThanTheAccountIsRejectedWithoutSaving()
+    {
+        // 1,500.50 en efectivo: sale de Caja Chica, que tiene 1,000.00.
+        m_reference.cash.insert(domain::CashAccount::PettyCash, 100000);
+        const application::MaintenanceAddResult result = service().add(captured(), UserRole::Admin);
+
+        QCOMPARE(result.status, AddStatus::Rejected);
+        QCOMPARE(result.validation.fields(), QStringList{QStringLiteral("paymentMethod")});
+        QVERIFY(result.validation.joinedMessages().contains(QStringLiteral("Caja Chica")));
+        QVERIFY(m_maintenances.added.isEmpty());
+    }
+
+    void anExactBalanceIsEnough()
+    {
+        m_reference.cash.insert(domain::CashAccount::PettyCash, 150050);
+
+        QCOMPARE(service().add(captured(), UserRole::Admin).status, AddStatus::Saved);
+    }
+
+    void aTransferChecksTheBank()
+    {
+        m_reference.cash.insert(domain::CashAccount::PettyCash, 10000000);
+        m_reference.cash.insert(domain::CashAccount::Bank, 0);
+        application::NewMaintenanceDto dto = captured();
+        dto.paymentMethod = domain::PaymentMethod::Transferencia;
+
+        const application::MaintenanceAddResult result = service().add(dto, UserRole::Admin);
+
+        QCOMPARE(result.status, AddStatus::Rejected);
+        QVERIFY(result.validation.joinedMessages().contains(QStringLiteral("Cantidad Banco")));
+    }
+
+    void runningOutOfFundsWhileSavingIsRejected()
+    {
+        m_maintenances.insufficientAvailable = 5000;
+
+        const application::MaintenanceAddResult result = service().add(captured(), UserRole::Admin);
+
+        QCOMPARE(result.status, AddStatus::Rejected);
+        QCOMPARE(result.validation.fields(), QStringList{QStringLiteral("paymentMethod")});
+        QVERIFY(result.validation.joinedMessages().contains(QStringLiteral("$50.00")));
+    }
+
     void sellerCannotAdd()
     {
         const application::MaintenanceAddResult result =

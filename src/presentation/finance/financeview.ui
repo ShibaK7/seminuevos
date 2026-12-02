@@ -253,7 +253,7 @@
        <number>8</number>
       </property>
       <item>
-       <layout class="QHBoxLayout" name="summaryCardsLayout" stretch="2,1,1">
+       <layout class="QHBoxLayout" name="summaryCardsLayout" stretch="2,1,1,1">
         <property name="spacing">
          <number>16</number>
         </property>
@@ -501,6 +501,93 @@
            </item>
            <item>
             <widget class="QProgressBar" name="pettyCashBar">
+             <property name="maximumSize">
+              <size>
+               <width>16777215</width>
+               <height>6</height>
+              </size>
+             </property>
+             <property name="value">
+              <number>0</number>
+             </property>
+             <property name="textVisible">
+              <bool>false</bool>
+             </property>
+            </widget>
+           </item>
+          </layout>
+         </widget>
+        </item>
+        <item>
+         <widget class="QFrame" name="safeCard">
+          <property name="class" stdset="0">
+           <string notr="true">card</string>
+          </property>
+          <layout class="QVBoxLayout" name="safeCardLayout">
+           <property name="spacing">
+            <number>4</number>
+           </property>
+           <property name="leftMargin">
+            <number>16</number>
+           </property>
+           <property name="topMargin">
+            <number>12</number>
+           </property>
+           <property name="rightMargin">
+            <number>16</number>
+           </property>
+           <property name="bottomMargin">
+            <number>14</number>
+           </property>
+           <item>
+            <widget class="QLabel" name="safeTitle">
+             <property name="text">
+              <string>Caja Fuerte</string>
+             </property>
+             <property name="class" stdset="0">
+              <string notr="true">h3</string>
+             </property>
+            </widget>
+           </item>
+           <item>
+            <layout class="QHBoxLayout" name="safeAmountLayout">
+             <item>
+              <widget class="QLabel" name="safeAmount">
+               <property name="text">
+                <string>$0.00</string>
+               </property>
+               <property name="class" stdset="0">
+                <string notr="true">h2</string>
+               </property>
+              </widget>
+             </item>
+             <item>
+              <spacer name="safeAmountSpacer">
+               <property name="orientation">
+                <enum>Qt::Orientation::Horizontal</enum>
+               </property>
+               <property name="sizeHint" stdset="0">
+                <size>
+                 <width>20</width>
+                 <height>20</height>
+                </size>
+               </property>
+              </spacer>
+             </item>
+             <item>
+              <widget class="QLabel" name="safeCount">
+               <property name="text">
+                <string>0</string>
+               </property>
+               <property name="alignment">
+                <set>Qt::AlignmentFlag::AlignRight|Qt::AlignmentFlag::AlignBottom</set>
+               </property>
+              </widget>
+             </item>
+            </layout>
+           </item>
+           <item>
+            <widget class="QProgressBar" name="safeBar">
              <property name="maximumSize">
               <size>
                <width>16777215</width>

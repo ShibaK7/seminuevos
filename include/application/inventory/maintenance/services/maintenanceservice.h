@@ -29,9 +29,11 @@ public:
     // El historial de un folio.
     MaintenanceHistoryResult history(int folio, domain::UserRole role) const;
 
-    // Agrega un mantenimiento (#46): el rol, las reglas del dominio (sin tocar
-    // la base) y después el renglón nuevo junto con la suma al total de la
-    // unidad, todo o nada.
+    // Agrega un mantenimiento (#46): el rol, las reglas del dominio y que la
+    // cuenta de su método de pago (Caja Chica o Cantidad Banco) alcance para
+    // el costo (sin tocar la base); después el renglón nuevo junto con la
+    // suma al total de la unidad y la salida de dinero, todo o nada. Sin
+    // saldo: Rejected con el error en "paymentMethod".
     MaintenanceAddResult add(const NewMaintenanceDto &maintenance, domain::UserRole role) const;
 
     // Corrige la descripción de un mantenimiento ya guardado: el rol, la

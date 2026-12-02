@@ -30,6 +30,8 @@ public:
     // La tarjeta "Total Egresos": el nombre del mes evaluado, su total y el
     // cambio contra el mes anterior.
     virtual void showMonthlySummary(const application::MonthlyExpenseSummaryDto &summary) = 0;
+    // Las tarjetas Banco, Caja Chica y Caja Fuerte con su saldo vigente.
+    virtual void showBalances(const QList<application::CashBalanceDto> &balances) = 0;
     // Abre para editar la celda No. Factura del gasto `folio`: se acaba de
     // marcar su Factura y falta el número.
     virtual void editInvoiceNumber(int folio) = 0;

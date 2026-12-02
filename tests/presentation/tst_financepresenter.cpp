@@ -3,6 +3,7 @@
 // errores en el formulario), y la factura se corrige desde la tabla.
 
 #include "application/finance/services/operationalexpenseservice.h"
+#include "cashfakes.h"
 #include "fakes.h"
 #include "presentation/finance/financepresenter.h"
 
@@ -38,6 +39,7 @@ class TstFinancePresenter : public QObject
 
 private:
     fakes::InMemoryOperationalExpenseRepository m_repository;
+    fakes::InMemoryCashLedger m_cash;
     fakes::FakeExpenseReceiptGenerator m_receipts;
     fakes::FakeFinanceView m_view;
 
@@ -46,13 +48,17 @@ private slots:
     {
         m_repository = fakes::InMemoryOperationalExpenseRepository();
         m_receipts = fakes::FakeExpenseReceiptGenerator();
+        m_cash = fakes::InMemoryCashLedger();
+        // Las dos cuentas abiertas y con dinero: un alta normal sí alcanza.
+        m_cash.setBalance(domain::CashAccount::PettyCash, 10000000);
+        m_cash.setBalance(domain::CashAccount::Bank, 10000000);
         m_view = fakes::FakeFinanceView();
     }
 
     void reloadPaintsTheExpenses()
     {
         m_repository.items << saved(3);
-        const application::OperationalExpenseService service(m_repository, m_receipts);
+        const application::OperationalExpenseService service(m_repository, m_cash, m_receipts);
         fakes::InlineTaskRunner runner;
         presentation::FinancePresenter presenter(m_view, service, runner,
                                                  domain::UserRole::Admin);
@@ -66,7 +72,7 @@ private slots:
     void aSellerGetsNothingPaintedNorWarned()
     {
         m_repository.items << saved(3);
-        const application::OperationalExpenseService service(m_repository, m_receipts);
+        const application::OperationalExpenseService service(m_repository, m_cash, m_receipts);
         fakes::InlineTaskRunner runner;
         presentation::FinancePresenter presenter(m_view, service, runner,
                                                  domain::UserRole::SalesAgent);
@@ -79,7 +85,7 @@ private slots:
 
     void aSellerCannotOpenTheForm()
     {
-        const application::OperationalExpenseService service(m_repository, m_receipts);
+        const application::OperationalExpenseService service(m_repository, m_cash, m_receipts);
         fakes::InlineTaskRunner runner;
         presentation::FinancePresenter presenter(m_view, service, runner,
                                                  domain::UserRole::SalesAgent);
@@ -94,7 +100,7 @@ private slots:
     {
         m_repository.types << application::ExpenseTypeOptionDto{1, QStringLiteral("Renta"),
                                                                 QString()};
-        const application::OperationalExpenseService service(m_repository, m_receipts);
+        const application::OperationalExpenseService service(m_repository, m_cash, m_receipts);
         fakes::InlineTaskRunner runner;
         presentation::FinancePresenter presenter(m_view, service, runner,
                                                  domain::UserRole::Admin);
@@ -118,7 +124,7 @@ private slots:
         application::OperationalExpenseItemDto april = saved(2);
         april.date = QDate(2025, 4, 5);
         m_repository.items << march << april;
-        const application::OperationalExpenseService service(m_repository, m_receipts);
+        const application::OperationalExpenseService service(m_repository, m_cash, m_receipts);
         fakes::InlineTaskRunner runner;
         presentation::FinancePresenter presenter(m_view, service, runner,
                                                  domain::UserRole::Admin);
@@ -141,7 +147,7 @@ private slots:
     {
         m_repository.types << application::ExpenseTypeOptionDto{1, QStringLiteral("Renta"),
                                                                 QString()};
-        const application::OperationalExpenseService service(m_repository, m_receipts);
+        const application::OperationalExpenseService service(m_repository, m_cash, m_receipts);
         fakes::InlineTaskRunner runner;
         presentation::FinancePresenter presenter(m_view, service, runner,
                                                  domain::UserRole::Admin);
@@ -154,9 +160,38 @@ private slots:
         QCOMPARE(m_repository.lastFilter.year, std::optional<int>(2025));
     }
 
+    void reloadPaintsTheBalances()
+    {
+        m_cash.setBalance(domain::CashAccount::Safe, 250000);
+        const application::OperationalExpenseService service(m_repository, m_cash, m_receipts);
+        fakes::InlineTaskRunner runner;
+        presentation::FinancePresenter presenter(m_view, service, runner,
+                                                 domain::UserRole::Admin);
+
+        presenter.reload();
+
+        QCOMPARE(m_view.shownBalances.size(), 1);
+        QCOMPARE(m_view.shownBalances.first().size(), 3);
+    }
+
+    void withoutFundsTheFormStaysOpenMarkingThePaymentMethod()
+    {
+        m_cash.setBalance(domain::CashAccount::PettyCash, 100);
+        const application::OperationalExpenseService service(m_repository, m_cash, m_receipts);
+        fakes::InlineTaskRunner runner;
+        presentation::FinancePresenter presenter(m_view, service, runner,
+                                                 domain::UserRole::Admin);
+
+        presenter.onSubmitExpense(captured()); // Efectivo: Caja Chica.
+
+        QCOMPARE(m_view.formsClosed, 0);
+        QCOMPARE(m_view.formErrors.size(), 1);
+        QCOMPARE(m_view.formErrors.first().first().field, QStringLiteral("paymentMethod"));
+    }
+
     void onlyTheLatestReadIsPainted()
     {
-        const application::OperationalExpenseService service(m_repository, m_receipts);
+        const application::OperationalExpenseService service(m_repository, m_cash, m_receipts);
         fakes::DeferredTaskRunner runner;
         presentation::FinancePresenter presenter(m_view, service, runner,
                                                  domain::UserRole::Admin);
@@ -173,7 +208,7 @@ private slots:
     {
         m_repository.types << application::ExpenseTypeOptionDto{1, QStringLiteral("Renta"),
                                                                 QStringLiteral("Local")};
-        const application::OperationalExpenseService service(m_repository, m_receipts);
+        const application::OperationalExpenseService service(m_repository, m_cash, m_receipts);
         fakes::InlineTaskRunner runner;
         presentation::FinancePresenter presenter(m_view, service, runner,
                                                  domain::UserRole::Admin);
@@ -187,7 +222,7 @@ private slots:
 
     void anEmptyCatalogWarnsInsteadOfOpeningTheForm()
     {
-        const application::OperationalExpenseService service(m_repository, m_receipts);
+        const application::OperationalExpenseService service(m_repository, m_cash, m_receipts);
         fakes::InlineTaskRunner runner;
         presentation::FinancePresenter presenter(m_view, service, runner,
                                                  domain::UserRole::Admin);
@@ -200,7 +235,7 @@ private slots:
 
     void aSecondClickWhileLoadingOpensNothing()
     {
-        const application::OperationalExpenseService service(m_repository, m_receipts);
+        const application::OperationalExpenseService service(m_repository, m_cash, m_receipts);
         fakes::DeferredTaskRunner runner;
         presentation::FinancePresenter presenter(m_view, service, runner,
                                                  domain::UserRole::Admin);
@@ -216,7 +251,7 @@ private slots:
         m_repository.types << application::ExpenseTypeOptionDto{1, QStringLiteral("Renta"),
                                                                 QStringLiteral("Local")};
         m_repository.nextFolio = 9;
-        const application::OperationalExpenseService service(m_repository, m_receipts);
+        const application::OperationalExpenseService service(m_repository, m_cash, m_receipts);
         fakes::InlineTaskRunner runner;
         presentation::FinancePresenter presenter(m_view, service, runner,
                                                  domain::UserRole::Admin);
@@ -234,7 +269,7 @@ private slots:
 
     void aRejectedSubmitKeepsTheFormOpenWithItsErrors()
     {
-        const application::OperationalExpenseService service(m_repository, m_receipts);
+        const application::OperationalExpenseService service(m_repository, m_cash, m_receipts);
         fakes::InlineTaskRunner runner;
         presentation::FinancePresenter presenter(m_view, service, runner,
                                                  domain::UserRole::Admin);
@@ -251,7 +286,7 @@ private slots:
     void checkingAnInvoiceWithoutNumberOpensItsCell()
     {
         m_repository.items << saved(4);
-        const application::OperationalExpenseService service(m_repository, m_receipts);
+        const application::OperationalExpenseService service(m_repository, m_cash, m_receipts);
         fakes::InlineTaskRunner runner;
         presentation::FinancePresenter presenter(m_view, service, runner,
                                                  domain::UserRole::Admin);
@@ -266,7 +301,7 @@ private slots:
     void typingTheNumberSavesTheInvoice()
     {
         m_repository.items << saved(4);
-        const application::OperationalExpenseService service(m_repository, m_receipts);
+        const application::OperationalExpenseService service(m_repository, m_cash, m_receipts);
         fakes::InlineTaskRunner runner;
         presentation::FinancePresenter presenter(m_view, service, runner,
                                                  domain::UserRole::Admin);
@@ -284,7 +319,7 @@ private slots:
     void anUnchangedNumberSavesNothing()
     {
         m_repository.items << saved(4, true, QStringLiteral("F-10"));
-        const application::OperationalExpenseService service(m_repository, m_receipts);
+        const application::OperationalExpenseService service(m_repository, m_cash, m_receipts);
         fakes::InlineTaskRunner runner;
         presentation::FinancePresenter presenter(m_view, service, runner,
                                                  domain::UserRole::Admin);
@@ -298,7 +333,7 @@ private slots:
     void uncheckingASavedInvoiceSavesIt()
     {
         m_repository.items << saved(4, true, QStringLiteral("F-10"));
-        const application::OperationalExpenseService service(m_repository, m_receipts);
+        const application::OperationalExpenseService service(m_repository, m_cash, m_receipts);
         fakes::InlineTaskRunner runner;
         presentation::FinancePresenter presenter(m_view, service, runner,
                                                  domain::UserRole::Admin);
@@ -314,7 +349,7 @@ private slots:
     void uncheckingAnUnsavedCheckOnlyRepaints()
     {
         m_repository.items << saved(4);
-        const application::OperationalExpenseService service(m_repository, m_receipts);
+        const application::OperationalExpenseService service(m_repository, m_cash, m_receipts);
         fakes::InlineTaskRunner runner;
         presentation::FinancePresenter presenter(m_view, service, runner,
                                                  domain::UserRole::Admin);
@@ -331,7 +366,7 @@ private slots:
     void uncheckingAsksFirstAndCancelRevertsWithoutSaving()
     {
         m_repository.items << saved(4, true, QStringLiteral("F-10"));
-        const application::OperationalExpenseService service(m_repository, m_receipts);
+        const application::OperationalExpenseService service(m_repository, m_cash, m_receipts);
         fakes::InlineTaskRunner runner;
         presentation::FinancePresenter presenter(m_view, service, runner,
                                                  domain::UserRole::Admin);
@@ -350,7 +385,7 @@ private slots:
     void checkingAsksFirstAndCancelDoesNotOpenTheNumber()
     {
         m_repository.items << saved(4);
-        const application::OperationalExpenseService service(m_repository, m_receipts);
+        const application::OperationalExpenseService service(m_repository, m_cash, m_receipts);
         fakes::InlineTaskRunner runner;
         presentation::FinancePresenter presenter(m_view, service, runner,
                                                  domain::UserRole::Admin);
@@ -367,7 +402,7 @@ private slots:
     void theFirstNumberAfterCheckingDoesNotAskAgain()
     {
         m_repository.items << saved(4);
-        const application::OperationalExpenseService service(m_repository, m_receipts);
+        const application::OperationalExpenseService service(m_repository, m_cash, m_receipts);
         fakes::InlineTaskRunner runner;
         presentation::FinancePresenter presenter(m_view, service, runner,
                                                  domain::UserRole::Admin);
@@ -384,7 +419,7 @@ private slots:
     void replacingASavedNumberAsksFirst()
     {
         m_repository.items << saved(4, true, QStringLiteral("F-10"));
-        const application::OperationalExpenseService service(m_repository, m_receipts);
+        const application::OperationalExpenseService service(m_repository, m_cash, m_receipts);
         fakes::InlineTaskRunner runner;
         presentation::FinancePresenter presenter(m_view, service, runner,
                                                  domain::UserRole::Admin);
@@ -399,7 +434,7 @@ private slots:
     void cancellingANumberReplacementRevertsWithoutSaving()
     {
         m_repository.items << saved(4, true, QStringLiteral("F-10"));
-        const application::OperationalExpenseService service(m_repository, m_receipts);
+        const application::OperationalExpenseService service(m_repository, m_cash, m_receipts);
         fakes::InlineTaskRunner runner;
         presentation::FinancePresenter presenter(m_view, service, runner,
                                                  domain::UserRole::Admin);
@@ -415,7 +450,7 @@ private slots:
     void uncheckingAnUnsavedCheckDoesNotAsk()
     {
         m_repository.items << saved(4);
-        const application::OperationalExpenseService service(m_repository, m_receipts);
+        const application::OperationalExpenseService service(m_repository, m_cash, m_receipts);
         fakes::InlineTaskRunner runner;
         presentation::FinancePresenter presenter(m_view, service, runner,
                                                  domain::UserRole::Admin);
@@ -431,7 +466,7 @@ private slots:
     void leavingTheNumberEmptyAfterCheckingAlertsAndReopensIt()
     {
         m_repository.items << saved(4);
-        const application::OperationalExpenseService service(m_repository, m_receipts);
+        const application::OperationalExpenseService service(m_repository, m_cash, m_receipts);
         fakes::InlineTaskRunner runner;
         presentation::FinancePresenter presenter(m_view, service, runner,
                                                  domain::UserRole::Admin);
@@ -449,7 +484,7 @@ private slots:
     void leavingWithoutInvoiceUnchecksItWithoutSaving()
     {
         m_repository.items << saved(4);
-        const application::OperationalExpenseService service(m_repository, m_receipts);
+        const application::OperationalExpenseService service(m_repository, m_cash, m_receipts);
         fakes::InlineTaskRunner runner;
         presentation::FinancePresenter presenter(m_view, service, runner,
                                                  domain::UserRole::Admin);
@@ -467,7 +502,7 @@ private slots:
     void emptyingASavedNumberWarnsAndReverts()
     {
         m_repository.items << saved(4, true, QStringLiteral("F-10"));
-        const application::OperationalExpenseService service(m_repository, m_receipts);
+        const application::OperationalExpenseService service(m_repository, m_cash, m_receipts);
         fakes::InlineTaskRunner runner;
         presentation::FinancePresenter presenter(m_view, service, runner,
                                                  domain::UserRole::Admin);
@@ -488,7 +523,7 @@ private slots:
         application::OperationalExpenseItemDto item = saved(8);
         item.total = 1160.0;
         m_repository.items << saved(7) << item;
-        const application::OperationalExpenseService service(m_repository, m_receipts);
+        const application::OperationalExpenseService service(m_repository, m_cash, m_receipts);
         fakes::InlineTaskRunner runner;
         presentation::FinancePresenter presenter(m_view, service, runner,
                                                  domain::UserRole::Admin);
@@ -508,7 +543,7 @@ private slots:
     void printWithoutSelectionAsksToSelectARow()
     {
         m_repository.items << saved(7);
-        const application::OperationalExpenseService service(m_repository, m_receipts);
+        const application::OperationalExpenseService service(m_repository, m_cash, m_receipts);
         fakes::InlineTaskRunner runner;
         presentation::FinancePresenter presenter(m_view, service, runner,
                                                  domain::UserRole::Admin);
@@ -523,7 +558,7 @@ private slots:
     void cancellingTheSaveDialogPrintsNothing()
     {
         m_repository.items << saved(7);
-        const application::OperationalExpenseService service(m_repository, m_receipts);
+        const application::OperationalExpenseService service(m_repository, m_cash, m_receipts);
         fakes::InlineTaskRunner runner;
         presentation::FinancePresenter presenter(m_view, service, runner,
                                                  domain::UserRole::Admin);
@@ -541,7 +576,7 @@ private slots:
     {
         m_repository.items << saved(7);
         m_receipts.failWith = QStringLiteral("sin plantilla");
-        const application::OperationalExpenseService service(m_repository, m_receipts);
+        const application::OperationalExpenseService service(m_repository, m_cash, m_receipts);
         fakes::InlineTaskRunner runner;
         presentation::FinancePresenter presenter(m_view, service, runner,
                                                  domain::UserRole::Admin);
@@ -557,7 +592,7 @@ private slots:
     void aFailedInvoiceUpdateWarnsAndRevertsTheTable()
     {
         m_repository.items << saved(4);
-        const application::OperationalExpenseService service(m_repository, m_receipts);
+        const application::OperationalExpenseService service(m_repository, m_cash, m_receipts);
         fakes::InlineTaskRunner runner;
         presentation::FinancePresenter presenter(m_view, service, runner,
                                                  domain::UserRole::Admin);

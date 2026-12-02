@@ -3,7 +3,10 @@
 // el IVA y el total calculados, lo que entrega Aceptar, la columna Método de
 // Pago y qué celdas de la tabla se editan.
 
+#include "application/finance/services/operationalexpenseservice.h"
+#include "cashfakes.h"
 #include "fakes.h"
+#include "presentation/finance/financepresenter.h"
 #include "presentation/finance/addexpensedialog.h"
 #include "presentation/finance/financeview.h"
 #include "presentation/shell/mainwindow.h"
@@ -11,6 +14,7 @@
 #include <QCheckBox>
 #include <QComboBox>
 #include <QDateEdit>
+#include <QDateTime>
 #include <QLabel>
 #include <QLineEdit>
 #include <QPushButton>
@@ -236,6 +240,33 @@ private slots:
         QCOMPARE(change->text(), QStringLiteral("↑ Sin gastos el mes anterior"));
     }
 
+    void theCardsShowEachAccountBalance()
+    {
+        FinanceView view;
+        QVERIFY(child<QWidget>(view, "safeCard"));
+        QCOMPARE(child<QLabel>(view, "safeTitle")->text(), QStringLiteral("Caja Fuerte"));
+
+        application::CashBalanceDto petty;
+        petty.account = domain::CashAccount::PettyCash;
+        application::CashBalanceDto bank;
+        bank.account = domain::CashAccount::Bank;
+        bank.hundredths = 1500050;
+        bank.opened = true;
+        bank.updatedAt = QDateTime(QDate(2026, 11, 26), QTime(10, 0));
+        application::CashBalanceDto safe;
+        safe.account = domain::CashAccount::Safe;
+        safe.hundredths = 250000;
+        safe.opened = true;
+        view.showBalances({petty, bank, safe});
+
+        QCOMPARE(child<QLabel>(view, "bankAmount")->text(), QStringLiteral("$15,000.50"));
+        QCOMPARE(child<QLabel>(view, "bankCount")->text(), QStringLiteral("26/11/2026"));
+        QCOMPARE(child<QLabel>(view, "safeAmount")->text(), QStringLiteral("$2,500.00"));
+        QCOMPARE(child<QLabel>(view, "pettyCashAmount")->text(), QStringLiteral("$0.00"));
+        QCOMPARE(child<QLabel>(view, "pettyCashCount")->text(),
+                 QStringLiteral("Sin saldo inicial"));
+    }
+
     void thePrintButtonSaysImprimir()
     {
         FinanceView view;
@@ -259,6 +290,30 @@ private slots:
         window.setFinanceAvailable(false);
 
         QVERIFY(!item->isVisibleTo(&window));
+    }
+
+    void enteringFinanceFromTheMenuReadsAgain()
+    {
+        MainWindow window;
+        fakes::InMemoryOperationalExpenseRepository repository;
+        fakes::InMemoryCashLedger cash;
+        fakes::FakeExpenseReceiptGenerator receipts;
+        const application::OperationalExpenseService service(repository, cash, receipts);
+        fakes::InlineTaskRunner runner;
+        presentation::FinancePresenter presenter(window.financeView(), service, runner,
+                                                 domain::UserRole::Admin);
+        window.bindFinance(presenter);
+        presenter.reload();
+        QCOMPARE(window.financeView().findChild<QLabel *>(QStringLiteral("bankCount"))->text(),
+                 QStringLiteral("Sin saldo inicial"));
+
+        // Mientras tanto, Configuraciones capturó el saldo inicial.
+        cash.setBalance(domain::CashAccount::Bank, 50000000);
+        window.findChild<QPushButton *>(QStringLiteral("financeItem"))->click();
+
+        QCOMPARE(repository.listCalls, 2);
+        QCOMPARE(window.financeView().findChild<QLabel *>(QStringLiteral("bankAmount"))->text(),
+                 QStringLiteral("$500,000.00"));
     }
 
     void withoutInvoiceTheNumberSaysSinFacturaUntilChecked()

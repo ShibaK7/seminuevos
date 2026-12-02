@@ -1,6 +1,7 @@
 #ifndef APPLICATION_FINANCE_DTO_FINANCEDTOS_H
 #define APPLICATION_FINANCE_DTO_FINANCEDTOS_H
 
+#include "application/finance/dto/cashdtos.h"
 #include "domain/common/value_objects/enums.h"
 #include "domain/common/value_objects/validationresult.h"
 
@@ -90,6 +91,10 @@ struct OperationalExpenseListResult
     // en el combo con la recarga que sigue al alta, sin comparar nada.
     QList<int> years;
     MonthlyExpenseSummaryDto summary;
+    // Los saldos vigentes de las tres cuentas (Caja Chica, Cantidad Banco y
+    // Caja Fuerte), en el orden de pantalla. Vienen en la misma lectura para
+    // que las tarjetas se refresquen con la tabla, también tras un alta.
+    QList<CashBalanceDto> balances;
     QString errorMessage; // en Failed
 };
 
