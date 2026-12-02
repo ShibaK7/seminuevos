@@ -283,13 +283,16 @@ bool DialogPayment::validate()
     const bool earlyAcquisitionPartialPayment =
         partialPayment && m_payment.vehicleAcquired
         && ui->scheduledDateEdit->date() > ui->paidDateEdit->date();
+    const bool includeInterestIva = m_payment.vehicleAcquired
+                                    && (latePartialPayment
+                                        || earlyAcquisitionPartialPayment);
     if (partialPayment && receivedAmount > 0.0) {
         application::ProportionalPartialPaymentAllocation allocation;
         QString allocationError;
         if (!application::allocateProportionalPartialPayment(
                 m_payment.expectedAmount, receivedAmount, m_payment.capitalAllocation,
                 m_payment.interestAllocation, m_payment.remainingBalance,
-                earlyAcquisitionPartialPayment,
+                includeInterestIva,
                 &allocation, &allocationError)) {
             ui->receivedAmountError->setText(allocationError);
             valid = false;
@@ -301,7 +304,8 @@ bool DialogPayment::validate()
             double remainingBalance = 0.0;
             QString balanceError;
             if (!application::latePartialRemainingBalance(
-                    m_payment.remainingBalance, allocation.remainingExpectedAmount,
+                    m_payment.remainingBalance + m_payment.capitalAllocation,
+                    allocation.paidCapital,
                     lateFee, &remainingBalance, &balanceError)) {
                 ui->receivedAmountError->setText(balanceError);
                 valid = false;
@@ -368,12 +372,16 @@ void DialogPayment::submit()
     if (payment.isPartial) {
         const bool earlyAcquisitionPartialPayment =
             payment.vehicleAcquired && payment.scheduledDate > payment.paidDate;
+        const bool latePartialPayment = payment.paidDate > payment.scheduledDate;
+        const bool includeInterestIva = payment.vehicleAcquired
+                                        && (earlyAcquisitionPartialPayment
+                                            || latePartialPayment);
         application::ProportionalPartialPaymentAllocation allocation;
         QString allocationError;
         if (!application::allocateProportionalPartialPayment(
                 payment.expectedAmount, receivedAmount, payment.capitalAllocation,
                 payment.interestAllocation, payment.remainingBalance,
-                earlyAcquisitionPartialPayment,
+                includeInterestIva,
                 &allocation, &allocationError)) {
             ui->receivedAmountError->setText(allocationError);
             return;
@@ -385,7 +393,8 @@ void DialogPayment::submit()
             double remainingBalance = 0.0;
             QString balanceError;
             if (!application::latePartialRemainingBalance(
-                    m_payment.remainingBalance, allocation.remainingExpectedAmount,
+                    m_payment.remainingBalance + m_payment.capitalAllocation,
+                    allocation.paidCapital,
                     payment.lateFee, &remainingBalance, &balanceError)) {
                 ui->receivedAmountError->setText(balanceError);
                 return;

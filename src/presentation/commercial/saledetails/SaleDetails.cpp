@@ -230,8 +230,8 @@ void SaleDetails::showSaleDetails(const application::CommercialSaleDetailsDto &d
                      });
 
     ui->paymentsTable->setRowCount(sortedPayments.size());
-    // El saldo insoluto inicial proviene del monto financiado de la venta y se
-    // reduce secuencialmente con el abono a capital de cada mensualidad.
+    // Cada saldo insoluto parte del saldo final de la fila anterior; el cargo
+    // tardío capitalizado sólo se suma en la fila del pago parcial atrasado.
     double outstandingBalance = details.amountToFinance;
     for (qsizetype row = 0; row < sortedPayments.size(); ++row) {
         const application::CommercialPaymentDto &payment = sortedPayments.at(row);
@@ -246,8 +246,13 @@ void SaleDetails::showSaleDetails(const application::CommercialSaleDetailsDto &d
         setText(ColPaidDate, displayDate(payment.paidDate));
         setText(ColMonthlyPayment, money(payment.paidAmount));
         setText(ColSaldoInsoluto, money(outstandingBalance));
+        const bool latePartialPayment =
+            payment.isPartial && payment.scheduledDate.isValid()
+            && payment.paidDate.isValid() && payment.paidDate > payment.scheduledDate;
+        const double capitalizedLateFee = latePartialPayment ? payment.lateFee : 0.0;
         outstandingBalance = qMax(
-            0.0, qRound64((outstandingBalance - payment.capitalAllocation) * 100.0) / 100.0);
+            0.0, qRound64((outstandingBalance - payment.capitalAllocation
+                           + capitalizedLateFee) * 100.0) / 100.0);
         setText(ColExpectedAmount, money(payment.expectedAmount));
         setText(ColCapital, money(payment.capitalAllocation));
         setText(ColInterest, money(payment.interestAllocation));
