@@ -30,12 +30,11 @@ bool allocateProportionalPartialPayment(
     double interestAllocation, double remainingBalance, bool includeInterestIva,
     ProportionalPartialPaymentAllocation *allocation, QString *error = nullptr);
 
-// Saldo insoluto que debe quedar en la cuota atrasada tras abonar parcialmente:
-//   saldo insoluto previo + esperado no cubierto + cargo por atraso
-// El esperado no cubierto incluye capital, interés y su IVA; el cargo por atraso
-// se incorpora una sola vez.
-bool latePartialRemainingBalance(double remainingBalanceBeforePayment,
-                                 double unpaidExpectedAmount, double lateFee,
+// Saldo insoluto tras el pago parcial tardío:
+//   saldo previo al pago - capital abonado + cargo por atraso
+// El cargo por atraso se incorpora una sola vez.
+bool latePartialRemainingBalance(double balanceBeforePayment,
+                                 double paidCapital, double lateFee,
                                  double *result, QString *error = nullptr);
 
 // Importes recalculados de una mensualidad futura. La fecha y la folio se conservan.
@@ -47,9 +46,8 @@ struct RecalculatedInstallment
     double remainingBalance = 0.0;
 };
 
-// Replica la proyección original de Commercial Registration: capital constante
-// redondeado, interés sobre saldo, IVA opcional sobre intereses y última cuota
-// absorbente. Todos los importes se redondean a centavos en cada paso.
+// Recalcula cuotas pendientes: amortiza el saldo entre los pagos restantes,
+// calcula intereses sobre saldo e IVA opcional. Importes redondeados a centavos.
 bool recalculateRemainingInstallments(
     double principal, int installmentCount, double monthlyInterestRatePercent,
     bool includeInterestIva, QList<RecalculatedInstallment> *installments,

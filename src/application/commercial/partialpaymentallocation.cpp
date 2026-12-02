@@ -168,8 +168,8 @@ bool allocateProportionalPartialPayment(
     return true;
 }
 
-bool latePartialRemainingBalance(double remainingBalanceBeforePayment,
-                                 double unpaidExpectedAmount, double lateFee,
+bool latePartialRemainingBalance(double balanceBeforePayment,
+                                 double paidCapital, double lateFee,
                                  double *result, QString *error)
 {
     if (!result) {
@@ -179,20 +179,20 @@ bool latePartialRemainingBalance(double remainingBalanceBeforePayment,
     }
 
     qint64 balanceCents = 0;
-    qint64 unpaidCents = 0;
+    qint64 paidCapitalCents = 0;
     qint64 lateFeeCents = 0;
-    if (!toCents(remainingBalanceBeforePayment, &balanceCents)
-        || !toCents(unpaidExpectedAmount, &unpaidCents)
+    if (!toCents(balanceBeforePayment, &balanceCents)
+        || !toCents(paidCapital, &paidCapitalCents)
         || !toCents(lateFee, &lateFeeCents)
-        || balanceCents > kMaximumMoneyCents - unpaidCents
-        || balanceCents + unpaidCents > kMaximumMoneyCents - lateFeeCents) {
+        || paidCapitalCents > balanceCents
+        || balanceCents - paidCapitalCents > kMaximumMoneyCents - lateFeeCents) {
         if (error)
             *error = QStringLiteral(
                 "Los importes del saldo insoluto deben ser válidos y tener hasta dos decimales.");
         return false;
     }
 
-    *result = fromCents(balanceCents + unpaidCents + lateFeeCents);
+    *result = fromCents(balanceCents - paidCapitalCents + lateFeeCents);
     if (error)
         error->clear();
     return true;
@@ -214,26 +214,36 @@ bool recalculateRemainingInstallments(
         return false;
     }
 
-    const double monthlyRate = monthlyInterestRatePercent / 100.0;
-    double balance = principal;
+    qint64 principalCents = 0;
+    if (!toCents(principal, &principalCents)) {
+        if (error)
+            *error = QStringLiteral(
+                "No se pudo recalcular el calendario: el saldo debe tener hasta dos decimales.");
+        return false;
+    }
+
+    qint64 balanceCents = principalCents;
     QList<RecalculatedInstallment> result;
     result.reserve(installmentCount);
     for (int month = 1; month <= installmentCount; ++month) {
-        const double interest = qRound64(balance * monthlyRate * 100.0) / 100.0;
-        const double capital = month == installmentCount
-            ? balance
-            : qMin(balance, qRound64((principal / installmentCount) * 100.0) / 100.0);
-        const double interestIva = includeInterestIva
-            ? qRound64(interest * 0.16 * 100.0) / 100.0
-            : 0.0;
-        const double payment = qRound64((capital + interest + interestIva) * 100.0) / 100.0;
-        balance = qMax(0.0, qRound64((balance - capital) * 100.0) / 100.0);
+        const int paymentsRemaining = installmentCount - month + 1;
+        const qint64 capitalCents = month == installmentCount
+            ? balanceCents
+            : qMin(balanceCents,
+                   (balanceCents + paymentsRemaining / 2) / paymentsRemaining);
+        const qint64 interestCents = qRound64(
+            static_cast<double>(balanceCents) * monthlyInterestRatePercent / 100.0);
+        const qint64 interestIvaCents = includeInterestIva
+            ? qRound64(static_cast<double>(interestCents) * 0.16)
+            : 0;
+        const qint64 paymentCents = capitalCents + interestCents + interestIvaCents;
+        balanceCents -= capitalCents;
 
         RecalculatedInstallment installment;
-        installment.expectedAmount = payment;
-        installment.capitalAllocation = capital;
-        installment.interestAllocation = interest;
-        installment.remainingBalance = balance;
+        installment.expectedAmount = fromCents(paymentCents);
+        installment.capitalAllocation = fromCents(capitalCents);
+        installment.interestAllocation = fromCents(interestCents);
+        installment.remainingBalance = fromCents(balanceCents);
         result << installment;
     }
 
