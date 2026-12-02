@@ -79,6 +79,29 @@ void CommercialSaleDetailsPresenter::recordPayment(
                  });
 }
 
+void CommercialSaleDetailsPresenter::recordExtraordinaryPayment(
+    const application::CommercialExtraordinaryPaymentDto &payment)
+{
+    const application::CommercialService *service = &m_service;
+    m_runner.run(this, [service, payment] {
+                     return service->recordExtraordinaryPayment(payment);
+                 },
+                 [this, payment](const application::CommercialWriteResultDto &result) {
+                     if (result.ok) {
+                         application::CommercialPaymentDto receiptPayment = payment.payment;
+                         receiptPayment.paidDate = payment.paidDate;
+                         receiptPayment.paidAmount = payment.paidAmount;
+                         receiptPayment.installmentNumber = payment.displayNumber;
+                         receiptPayment.capitalAllocation = payment.paidAmount;
+                         receiptPayment.interestAllocation = 0.0;
+                         m_view.extraordinaryPaymentSaved(receiptPayment);
+                         load();
+                     } else {
+                         m_view.showPaymentEntrySaveError(result.errorMessage);
+                     }
+                 });
+}
+
 void CommercialSaleDetailsPresenter::setPaymentWaived(int paymentFolio, bool waived)
 {
     const application::CommercialService *service = &m_service;
