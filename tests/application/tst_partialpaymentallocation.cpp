@@ -268,7 +268,6 @@ private slots:
         QCOMPARE(installments.at(2).capitalAllocation, 33.33);
         QCOMPARE(installments.at(2).remainingBalance, 0.0);
     }
-
     void recalculatesExtraordinaryPaymentRemainderFromReducedPrincipal()
     {
         QList<application::RecalculatedInstallment> installments;
