@@ -26,6 +26,29 @@ private slots:
         QCOMPARE(allocation.remainderRemainingBalance, 115500.0);
     }
 
+    void distributesEarlyAcquisitionPaymentAcrossCapitalInterestAndIva()
+    {
+        application::ProportionalPartialPaymentAllocation allocation;
+        QString error;
+
+        QVERIFY2(application::allocateProportionalPartialPayment(
+                     982.0, 491.0, 750.0, 200.0, 1000.0, true,
+                     &allocation, &error),
+                 qPrintable(error));
+        QCOMPARE(allocation.paidCapital, 375.0);
+        QCOMPARE(allocation.paidInterest, 100.0);
+        QCOMPARE(allocation.paidInterestIva, 16.0);
+        QCOMPARE(allocation.paidCapital + allocation.paidInterest
+                     + allocation.paidInterestIva,
+                 491.0);
+        QCOMPARE(allocation.remainingExpectedAmount, 491.0);
+        QCOMPARE(allocation.remainingCapital, 375.0);
+        QCOMPARE(allocation.remainingInterest, 100.0);
+        QCOMPARE(allocation.remainingInterestIva, 16.0);
+        QCOMPARE(allocation.remainingBalance, 1375.0);
+        QCOMPARE(allocation.remainderRemainingBalance, 1000.0);
+    }
+
     void roundsToCentsAndAssignsRoundingRemainderToInterest()
     {
         application::ProportionalPartialPaymentAllocation allocation;
