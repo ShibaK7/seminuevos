@@ -837,6 +837,94 @@ private slots:
         QVERIFY(pendingDialogShown);
     }
 
+    void paymentFilterOnlyHidesNonmatchingRows()
+    {
+        application::CommercialSaleDetailsDto details;
+        details.folio = 123;
+
+        application::CommercialPaymentDto pending;
+        pending.folio = 1001;
+        pending.saleFolio = details.folio;
+        pending.scheduledDate = QDate(2026, 1, 1);
+        pending.expectedAmount = 1000.0;
+        pending.status = QStringLiteral("Pendiente");
+
+        application::CommercialPaymentDto partial = pending;
+        partial.folio = 1002;
+        partial.scheduledDate = QDate(2026, 2, 1);
+        partial.status = QStringLiteral("Parcial");
+        partial.isPartial = true;
+        partial.paidDate = QDate(2026, 2, 2);
+        partial.paidAmount = 400.0;
+        partial.remainingBalance = 600.0;
+
+        application::CommercialPaymentDto paid = pending;
+        paid.folio = 1003;
+        paid.scheduledDate = QDate(2026, 3, 1);
+        paid.status = QStringLiteral("Pagado");
+        paid.paidDate = QDate(2026, 3, 1);
+        paid.paidAmount = 1000.0;
+
+        application::CommercialPaymentDto early = pending;
+        early.folio = 1004;
+        early.scheduledDate = QDate(2026, 4, 1);
+        early.status = QStringLiteral("Adelantado");
+        early.paidDate = QDate(2026, 3, 25);
+        early.paidAmount = 500.0;
+
+        details.payments << pending << partial << paid << early;
+        SaleDetails view(domain::UserRole::Admin);
+        view.showSaleDetails(details);
+
+        auto *filter = view.findChild<QComboBox *>(
+            QStringLiteral("paymentsFilterCombo"));
+        auto *table = view.findChild<QTableWidget *>(
+            QStringLiteral("paymentsTable"));
+        QVERIFY(filter);
+        QVERIFY(table);
+        QCOMPARE(filter->count(), 5);
+        QCOMPARE(filter->itemText(0), QStringLiteral("Todos"));
+        QCOMPARE(filter->itemText(1), QStringLiteral("Pendiente"));
+        QCOMPARE(filter->itemText(2), QStringLiteral("Parcial"));
+        QCOMPARE(filter->itemText(3), QStringLiteral("Pagado"));
+        QCOMPARE(filter->itemText(4), QStringLiteral("Adelantado"));
+        QCOMPARE(filter->currentIndex(), 0);
+        QCOMPARE(table->rowCount(), 4);
+
+        QVector<QStringList> originalValues(table->rowCount());
+        for (int row = 0; row < table->rowCount(); ++row) {
+            QVERIFY(!table->isRowHidden(row));
+            for (int column = 0; column < table->columnCount(); ++column) {
+                const QTableWidgetItem *item = table->item(row, column);
+                originalValues[row] << (item ? item->text() : QString());
+            }
+        }
+
+        const QList<int> expectedFolios = {1001, 1002, 1003, 1004};
+        for (int filterIndex = 1; filterIndex < filter->count(); ++filterIndex) {
+            filter->setCurrentIndex(filterIndex);
+            int visibleRows = 0;
+            for (int row = 0; row < table->rowCount(); ++row) {
+                const QTableWidgetItem *letter = table->item(row, 0);
+                QVERIFY(letter);
+                const bool shouldBeVisible =
+                    letter->data(Qt::UserRole).toInt() == expectedFolios.at(filterIndex - 1);
+                QCOMPARE(table->isRowHidden(row), !shouldBeVisible);
+                visibleRows += shouldBeVisible ? 1 : 0;
+                for (int column = 0; column < table->columnCount(); ++column) {
+                    const QTableWidgetItem *item = table->item(row, column);
+                    QCOMPARE(item ? item->text() : QString(),
+                             originalValues.at(row).at(column));
+                }
+            }
+            QCOMPARE(visibleRows, 1);
+        }
+
+        filter->setCurrentIndex(0);
+        for (int row = 0; row < table->rowCount(); ++row)
+            QVERIFY(!table->isRowHidden(row));
+    }
+
     void doubleClickingPaymentRowOpensPaymentDialogOrWarnsIfPaid()
     {
         application::CommercialSaleDetailsDto details;

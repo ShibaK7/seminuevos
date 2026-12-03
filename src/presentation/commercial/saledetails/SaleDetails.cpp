@@ -6,6 +6,7 @@
 #include "presentation/commercial/saledetails/saledetailspresenter.h"
 
 #include <QAction>
+#include <QComboBox>
 #include <QHeaderView>
 #include <QMenu>
 #include <QMessageBox>
@@ -78,6 +79,25 @@ int nextPaymentNumber(const application::CommercialSaleDetailsDto &details)
            + 1;
 }
 
+enum PaymentFilterState {
+    FilterAll = 0,
+    FilterPending,
+    FilterPartial,
+    FilterPaid,
+    FilterEarly,
+};
+
+int paymentFilterState(const application::CommercialPaymentDto &payment)
+{
+    if (payment.status == QStringLiteral("Adelantado"))
+        return FilterEarly;
+    if (payment.isPartial || payment.status == QStringLiteral("Parcial"))
+        return FilterPartial;
+    if (isRecordedPayment(payment) || payment.status == QStringLiteral("Pagado"))
+        return FilterPaid;
+    return FilterPending;
+}
+
 enum PaymentColumn {
     ColLetter = 0,
     ColStatus,
@@ -132,6 +152,12 @@ SaleDetails::SaleDetails(domain::UserRole role, QWidget *parent)
     ui->paymentsTable->setEditTriggers(QAbstractItemView::NoEditTriggers);
     ui->paymentsTable->setSortingEnabled(false);
     ui->paymentsTable->setWordWrap(true);
+    ui->paymentsFilterCombo->setProperty("class", QStringLiteral("filterCombo"));
+    ui->paymentsFilterCombo->addItem(QStringLiteral("Todos"), FilterAll);
+    ui->paymentsFilterCombo->addItem(QStringLiteral("Pendiente"), FilterPending);
+    ui->paymentsFilterCombo->addItem(QStringLiteral("Parcial"), FilterPartial);
+    ui->paymentsFilterCombo->addItem(QStringLiteral("Pagado"), FilterPaid);
+    ui->paymentsFilterCombo->addItem(QStringLiteral("Adelantado"), FilterEarly);
     auto *header = ui->paymentsTable->horizontalHeader();
     header->setSectionResizeMode(QHeaderView::ResizeToContents);
     header->setStretchLastSection(true);
@@ -148,6 +174,8 @@ SaleDetails::SaleDetails(domain::UserRole role, QWidget *parent)
     connect(ui->addPaymentButton, &QPushButton::clicked,
             this, &SaleDetails::onAddPaymentRequested);
     connect(ui->printButton, &QPushButton::clicked, this, &SaleDetails::onPrintRequested);
+    connect(ui->paymentsFilterCombo, &QComboBox::currentIndexChanged,
+            this, &SaleDetails::applyPaymentFilter);
     connect(ui->paymentsTable, &QTableWidget::itemDoubleClicked,
             this, [this](QTableWidgetItem *item) {
                 if (item)
@@ -279,6 +307,8 @@ void SaleDetails::showSaleDetails(const application::CommercialSaleDetailsDto &d
         ui->paymentsTable->item(row, ColLetter)->setData(Qt::UserRole, payment.folio);
         ui->paymentsTable->item(row, ColLetter)->setData(
             Qt::UserRole + 1, displayedOutstandingBalance);
+        ui->paymentsTable->item(row, ColLetter)->setData(
+            Qt::UserRole + 2, paymentFilterState(payment));
         setText(ColStatus, payment.status);
         setText(ColPaymentMethod, payment.paymentMethod);
         setText(ColScheduledDate, displayDate(payment.scheduledDate));
@@ -307,6 +337,7 @@ void SaleDetails::showSaleDetails(const application::CommercialSaleDetailsDto &d
             hasRecalculatedAfterLatePayment || latePartialPayment;
     }
     ui->paymentsTable->resizeRowsToContents();
+    applyPaymentFilter();
 
     ui->errorLabel->clear();
     ui->errorLabel->hide();
@@ -317,6 +348,16 @@ void SaleDetails::showSaleDetailsError(const QString &message)
     ui->errorLabel->setText(QStringLiteral("No se pudo cargar el detalle de la venta: %1")
                                 .arg(message));
     ui->errorLabel->show();
+}
+
+void SaleDetails::applyPaymentFilter()
+{
+    const int filter = ui->paymentsFilterCombo->currentData().toInt();
+    for (int row = 0; row < ui->paymentsTable->rowCount(); ++row) {
+        const QTableWidgetItem *letter = ui->paymentsTable->item(row, ColLetter);
+        const int state = letter ? letter->data(Qt::UserRole + 2).toInt() : FilterPending;
+        ui->paymentsTable->setRowHidden(row, filter != FilterAll && state != filter);
+    }
 }
 
 void SaleDetails::showNextPaymentEntry(
