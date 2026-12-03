@@ -119,6 +119,75 @@ void applyGlobalStyle()
     }
 }
 
+bool ensureExtraordinaryPaymentStatus(QSqlDatabase &db, QString *error)
+{
+    if (!error)
+        return false;
+    error->clear();
+
+    QSqlQuery constraint(db);
+    if (!constraint.exec(QStringLiteral(
+            "SELECT EXISTS ("
+            "SELECT 1 FROM pg_constraint "
+            "WHERE conrelid = to_regclass('sale_payments') "
+            "AND contype = 'c' "
+            "AND pg_get_constraintdef(oid) LIKE '%Adelantado%')"))) {
+        *error = constraint.lastError().text();
+        return false;
+    }
+    if (!constraint.next()) {
+        *error = QStringLiteral("No se pudo verificar el estado de pago extraordinario.");
+        return false;
+    }
+    const bool statusAllowed = constraint.value(0).toBool();
+    constraint.finish();
+    if (statusAllowed)
+        return true;
+
+    if (!db.transaction()) {
+        *error = db.lastError().text();
+        return false;
+    }
+    QSqlQuery migration(db);
+    if (!migration.exec(QStringLiteral(
+            "ALTER TABLE sale_payments "
+            "DROP CONSTRAINT IF EXISTS sale_payments_status_check"))) {
+        *error = migration.lastError().text();
+    } else if (!migration.exec(QStringLiteral(
+                   "ALTER TABLE sale_payments "
+                   "ADD CONSTRAINT sale_payments_status_check "
+                   "CHECK (status IN ('Pendiente', 'Pagado', 'Parcial', "
+                   "'Atrasado', 'Adelantado'))"))) {
+        *error = migration.lastError().text();
+    }
+    migration.finish();
+    if (!error->isEmpty()) {
+        db.rollback();
+        return false;
+    }
+    if (!db.commit()) {
+        *error = db.lastError().text();
+        db.rollback();
+        return false;
+    }
+    return true;
+}
+
+bool ensureInterestIvaAllocation(QSqlDatabase &db, QString *error)
+{
+    if (!error)
+        return false;
+    error->clear();
+    QSqlQuery migration(db);
+    if (!migration.exec(QStringLiteral(
+            "ALTER TABLE sale_payments "
+            "ADD COLUMN IF NOT EXISTS interest_iva_allocation NUMERIC(12, 2)"))) {
+        *error = migration.lastError().text();
+        return false;
+    }
+    return true;
+}
+
 // Desvanece un widget. Al terminar le quita el efecto: mientras está puesto,
 // Qt dibuja la ventana entera de forma indirecta en cada repintado.
 QPropertyAnimation *fade(QWidget *widget, qreal from, qreal to)
@@ -176,6 +245,22 @@ bool CompositionRoot::start()
             QMessageBox::critical(nullptr, QStringLiteral("Error al actualizar la base"),
                 QStringLiteral("No se pudo poner al día el esquema de la base de datos: %1")
                     .arg(upgrade.errorMessage));
+            return false;
+        }
+
+        QString migrationError;
+        if (!ensureExtraordinaryPaymentStatus(db, &migrationError)) {
+            QMessageBox::critical(
+                nullptr, QStringLiteral("Error de base de datos"),
+                QStringLiteral("No se pudo habilitar el estado de pagos extraordinarios. %1")
+                    .arg(migrationError));
+            return false;
+        }
+        if (!ensureInterestIvaAllocation(db, &migrationError)) {
+            QMessageBox::critical(
+                nullptr, QStringLiteral("Error de base de datos"),
+                QStringLiteral("No se pudo habilitar el registro del IVA de intereses. %1")
+                    .arg(migrationError));
             return false;
         }
 
@@ -409,14 +494,10 @@ void CompositionRoot::saveExtraordinaryPaymentReceipt(
         return;
     }
 
-    const QString fileName =
-        QStringLiteral("recibo_de_pago_%1_%2_extraordinario_%3.pdf")
-            .arg(payment.saleFolio)
-            .arg(payment.installmentNumber)
-            .arg(payment.folio);
     QString outputPath = QFileDialog::getSaveFileName(
         parent, QStringLiteral("Guardar comprobante de pago extraordinario"),
-        QDir(downloadsDirectory).filePath(fileName),
+        QDir(downloadsDirectory).filePath(
+            PaymentReceiptTemplate::suggestedFileName(payment)),
         QStringLiteral("Documento PDF (*.pdf)"));
     if (outputPath.isEmpty())
         return;

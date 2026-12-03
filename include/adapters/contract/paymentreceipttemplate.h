@@ -11,6 +11,8 @@ public:
     static QString fillTemplate(const application::CommercialPaymentDto &payment,
                                 QString *error);
     static QString suggestedFileName(const application::CommercialPaymentDto &payment);
+    static QString suggestedFileName(const QString &saleFolio,
+                                     const QString &installmentNumber);
     static bool writePdf(const QString &html, const QString &outputPath, QString *error);
 };
 
