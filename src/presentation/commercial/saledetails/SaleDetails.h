@@ -55,6 +55,7 @@ signals:
         const application::CommercialSaleRegistrationDetailsDto &details);
 
 private:
+    void applyPaymentFilter();
     void onFullDetailsRequested();
     void onUpdateFinancingRequested();
     void onAddPaymentRequested();
