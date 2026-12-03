@@ -25,9 +25,13 @@ public:
                                           QString *error) override;
     bool recordPayment(const application::CommercialPaymentDto &payment,
                        domain::UserRole role,
+                       int *saleFolio,
+                       int *installmentNumber,
                        QString *error) override;
     bool recordExtraordinaryPayment(
         const application::CommercialExtraordinaryPaymentDto &payment,
+        int *saleFolio,
+        int *installmentNumber,
         QString *error) override;
 
 private:

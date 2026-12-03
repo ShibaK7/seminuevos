@@ -71,7 +71,8 @@ void CommercialSaleDetailsPresenter::recordPayment(
                  },
                  [this](const application::CommercialWriteResultDto &result) {
                      if (result.ok) {
-                         m_view.paymentEntrySaved();
+                         m_view.paymentEntrySaved(result.saleFolio,
+                                                  result.installmentNumber);
                          load();
                      } else {
                          m_view.showPaymentEntrySaveError(result.errorMessage);
@@ -89,9 +90,10 @@ void CommercialSaleDetailsPresenter::recordExtraordinaryPayment(
                  [this, payment](const application::CommercialWriteResultDto &result) {
                      if (result.ok) {
                          application::CommercialPaymentDto receiptPayment = payment.payment;
+                         receiptPayment.saleFolio = result.saleFolio;
                          receiptPayment.paidDate = payment.paidDate;
                          receiptPayment.paidAmount = payment.paidAmount;
-                         receiptPayment.installmentNumber = payment.displayNumber;
+                         receiptPayment.installmentNumber = result.installmentNumber;
                          receiptPayment.capitalAllocation = payment.paidAmount;
                          receiptPayment.interestAllocation = 0.0;
                          m_view.extraordinaryPaymentSaved(receiptPayment);

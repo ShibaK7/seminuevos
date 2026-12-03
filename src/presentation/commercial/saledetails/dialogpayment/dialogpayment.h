@@ -15,11 +15,12 @@ class DialogPayment final : public QDialog
 
 public:
     explicit DialogPayment(const application::CommercialPaymentDto &payment,
-                           int letterNumber, bool canWaiveInterest,
+                           int paymentNumber, bool canWaiveInterest,
                            QWidget *parent = nullptr);
     ~DialogPayment() override;
 
     void showSaveError(const QString &message);
+    void saveReceiptFromDatabase(int saleFolio, int installmentNumber);
     void finishSave();
 
 public slots:

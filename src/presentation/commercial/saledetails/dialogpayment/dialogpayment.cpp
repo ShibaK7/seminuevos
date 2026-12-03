@@ -4,6 +4,7 @@
 #include "application/commercial/partialpaymentallocation.h"
 #include "ui_dialogpayment.h"
 
+#include <QApplication>
 #include <QCheckBox>
 #include <QComboBox>
 #include <QDateEdit>
@@ -30,14 +31,12 @@ QString money(double amount)
 } // namespace
 
 DialogPayment::DialogPayment(const application::CommercialPaymentDto &payment,
-                             int letterNumber, bool canWaiveInterest, QWidget *parent)
+                             int paymentNumber, bool canWaiveInterest, QWidget *parent)
     : QDialog(parent)
     , ui(new Ui::DialogPayment)
     , m_payment(payment)
     , m_canWaiveInterest(canWaiveInterest)
 {
-    m_payment.installmentNumber = letterNumber;
-
     ui->setupUi(this);
     setObjectName(QStringLiteral("dialogPayment"));
     setModal(true);
@@ -66,7 +65,7 @@ DialogPayment::DialogPayment(const application::CommercialPaymentDto &payment,
     ui->receivedAmountEdit->setLocale(moneyLocale);
 
     ui->saleFolioEdit->setText(QString::number(payment.saleFolio));
-    ui->letterEdit->setText(QString::number(letterNumber));
+    ui->letterEdit->setText(QString::number(paymentNumber));
     ui->scheduledDateEdit->setDisplayFormat(QStringLiteral("dd/MM/yyyy"));
     ui->scheduledDateEdit->setCalendarPopup(true);
     ui->scheduledDateEdit->setReadOnly(true);
@@ -352,15 +351,9 @@ void DialogPayment::submit()
     const double lateFee = waived ? 0.0 : ui->lateInterestEdit->value();
     const double receivedAmount = ui->receivedAmountEdit->value();
 
-    bool letterIsValid = false;
-    const int letterNumber = ui->letterEdit->text().toInt(&letterIsValid);
-    if (!letterIsValid || letterNumber <= 0) {
-        ui->saveErrorLabel->setText(QStringLiteral("No se identificó la letra de la mensualidad."));
-        return;
-    }
     application::CommercialPaymentDto payment = m_payment;
     payment.paidDate = ui->paidDateEdit->date();
-    payment.installmentNumber = letterNumber;
+    payment.installmentNumber = 0;
     payment.lateFee = lateFee;
     payment.paidAmount = receivedAmount;
     payment.isPartial = ui->paymentTypeCombo->currentIndex() == 1;
@@ -429,36 +422,6 @@ void DialogPayment::submit()
     if (confirmation.clickedButton() != continueButton)
         return;
 
-    const QString downloadsDirectory =
-        QStandardPaths::writableLocation(QStandardPaths::DownloadLocation);
-    if (downloadsDirectory.isEmpty()) {
-        QMessageBox::warning(this, QStringLiteral("Guardar recibo"),
-                             QStringLiteral("No se encontró la carpeta de Descargas."));
-        return;
-    }
-
-    QFileDialog receiptDialog(this, QStringLiteral("Guardar recibo de cobro"),
-                              QDir(downloadsDirectory).filePath(
-                                  PaymentReceiptTemplate::suggestedFileName(payment)),
-                              QStringLiteral("Archivo PDF (*.pdf)"));
-    receiptDialog.setObjectName(QStringLiteral("paymentReceiptFileDialog"));
-    receiptDialog.setAcceptMode(QFileDialog::AcceptSave);
-    receiptDialog.setDefaultSuffix(QStringLiteral("pdf"));
-    receiptDialog.setOption(QFileDialog::DontUseNativeDialog);
-    if (receiptDialog.exec() != QDialog::Accepted
-        || receiptDialog.selectedFiles().isEmpty()) {
-        return;
-    }
-
-    const QString outputPath = receiptDialog.selectedFiles().constFirst();
-    QString receiptError;
-    const QString html = PaymentReceiptTemplate::fillTemplate(payment, &receiptError);
-    if (html.isEmpty()
-        || !PaymentReceiptTemplate::writePdf(html, outputPath, &receiptError)) {
-        QMessageBox::warning(this, QStringLiteral("Guardar recibo"), receiptError);
-        return;
-    }
-
     m_payment = payment;
     ui->acceptPaymentButton->setEnabled(false);
     ui->cancelPaymentButton->setEnabled(false);
@@ -470,6 +433,59 @@ void DialogPayment::showSaveError(const QString &message)
     ui->acceptPaymentButton->setEnabled(true);
     ui->cancelPaymentButton->setEnabled(true);
     ui->saveErrorLabel->setText(message);
+}
+
+void DialogPayment::saveReceiptFromDatabase(int saleFolio, int installmentNumber)
+{
+    if (saleFolio <= 0 || installmentNumber <= 0) {
+        QMessageBox::warning(
+            this, QStringLiteral("Guardar recibo"),
+            QStringLiteral("El pago quedó registrado, pero no se obtuvo su folio desde la base de datos."));
+        finishSave();
+        return;
+    }
+
+    m_payment.saleFolio = saleFolio;
+    m_payment.installmentNumber = installmentNumber;
+    const QString downloadsDirectory =
+        QStandardPaths::writableLocation(QStandardPaths::DownloadLocation);
+    if (downloadsDirectory.isEmpty()) {
+        QMessageBox::warning(
+            this, QStringLiteral("Guardar recibo"),
+            QStringLiteral("El pago quedó registrado, pero no se encontró la carpeta de Descargas."));
+        finishSave();
+        return;
+    }
+
+    QFileDialog receiptDialog(this, QStringLiteral("Guardar recibo de cobro"),
+                              downloadsDirectory, QStringLiteral("Archivo PDF (*.pdf)"));
+    receiptDialog.setObjectName(QStringLiteral("paymentReceiptFileDialog"));
+    receiptDialog.setAcceptMode(QFileDialog::AcceptSave);
+    receiptDialog.setDefaultSuffix(QStringLiteral("pdf"));
+    receiptDialog.setOption(QFileDialog::DontUseNativeDialog,
+                            QApplication::platformName() == QStringLiteral("offscreen"));
+    receiptDialog.selectFile(PaymentReceiptTemplate::suggestedFileName(
+        QString::number(saleFolio), QString::number(installmentNumber)));
+    if (receiptDialog.exec() != QDialog::Accepted
+        || receiptDialog.selectedFiles().isEmpty()) {
+        QMessageBox::information(
+            this, QStringLiteral("Guardar recibo"),
+            QStringLiteral("El pago quedó registrado, pero no se guardó el recibo."));
+        finishSave();
+        return;
+    }
+
+    const QString outputPath = receiptDialog.selectedFiles().constFirst();
+    QString receiptError;
+    const QString html = PaymentReceiptTemplate::fillTemplate(m_payment, &receiptError);
+    if (html.isEmpty()
+        || !PaymentReceiptTemplate::writePdf(html, outputPath, &receiptError)) {
+        QMessageBox::warning(
+            this, QStringLiteral("Guardar recibo"),
+            QStringLiteral("El pago quedó registrado, pero no se pudo guardar el recibo: %1")
+                .arg(receiptError));
+    }
+    finishSave();
 }
 
 void DialogPayment::finishSave()

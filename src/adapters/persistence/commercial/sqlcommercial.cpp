@@ -68,6 +68,7 @@ enum PaymentColumn {
     PaymentLateFee,
     PaymentStatus,
     PaymentReferenceNumber,
+    PaymentInterestIva,
 };
 
 enum RegistrationDetailsColumn {
@@ -226,7 +227,8 @@ SELECT id,
        sale_folio,
        late_fee,
        status,
-       reference_number
+       reference_number,
+       interest_iva_allocation
   FROM sale_payments
  WHERE sale_folio = :folio
  ORDER BY installment_number, id
@@ -282,9 +284,14 @@ QVariant nullIfEmpty(const QString &value)
     return trimmed.isEmpty() ? QVariant() : QVariant(trimmed);
 }
 
-bool nextReceiptInstallmentNumber(QSqlDatabase &db, int saleFolio, int *number,
+bool nextReceiptInstallmentNumber(QSqlDatabase &db, int saleFolio,
+                                  int *receiptSaleFolio, int *number,
                                   QString *failure)
 {
+    if (!receiptSaleFolio || !number || !failure)
+        return false;
+    *receiptSaleFolio = 0;
+    *number = 0;
     QSqlQuery sale(db);
     if (!sale.prepare(QStringLiteral(
             "SELECT folio FROM sales WHERE folio = :sale_folio FOR UPDATE"))) {
@@ -300,25 +307,91 @@ bool nextReceiptInstallmentNumber(QSqlDatabase &db, int saleFolio, int *number,
         *failure = QStringLiteral("No se encontró la venta para registrar el recibo.");
         return false;
     }
+    *receiptSaleFolio = sale.value(0).toInt();
     sale.finish();
 
-    QSqlQuery latest(db);
-    if (!latest.prepare(QStringLiteral(
-            "SELECT COALESCE(MAX(installment_number), 0) + 1 "
-            "FROM sale_payments WHERE sale_folio = :sale_folio"))) {
-        *failure = latest.lastError().text();
+    QSqlQuery clearPendingNumbers(db);
+    if (!clearPendingNumbers.prepare(QStringLiteral(
+            "UPDATE sale_payments SET installment_number = NULL "
+            "WHERE sale_folio = :sale_folio "
+            "AND (paid_date IS NULL OR paid_amount = 0)"))) {
+        *failure = clearPendingNumbers.lastError().text();
         return false;
     }
-    latest.bindValue(QStringLiteral(":sale_folio"), saleFolio);
-    if (!latest.exec()) {
-        *failure = latest.lastError().text();
+    clearPendingNumbers.bindValue(QStringLiteral(":sale_folio"), saleFolio);
+    if (!clearPendingNumbers.exec()) {
+        *failure = clearPendingNumbers.lastError().text();
         return false;
     }
-    if (!latest.next()) {
+    clearPendingNumbers.finish();
+
+    QSqlQuery existingNumbers(db);
+    if (!existingNumbers.prepare(QStringLiteral(
+            "SELECT COUNT(*), COUNT(installment_number), "
+            "COALESCE(MIN(installment_number), 0), "
+            "COALESCE(MAX(installment_number), 0) "
+            "FROM sale_payments WHERE sale_folio = :sale_folio "
+            "AND paid_date IS NOT NULL AND paid_amount <> 0"))) {
+        *failure = existingNumbers.lastError().text();
+        return false;
+    }
+    existingNumbers.bindValue(QStringLiteral(":sale_folio"), saleFolio);
+    if (!existingNumbers.exec()) {
+        *failure = existingNumbers.lastError().text();
+        return false;
+    }
+    if (!existingNumbers.next()) {
         *failure = QStringLiteral("No se pudo determinar el número del recibo.");
         return false;
     }
-    *number = latest.value(0).toInt();
+    const int recordedCount = existingNumbers.value(0).toInt();
+    const int numberedCount = existingNumbers.value(1).toInt();
+    const int firstNumber = existingNumbers.value(2).toInt();
+    const int lastNumber = existingNumbers.value(3).toInt();
+    existingNumbers.finish();
+
+    if (recordedCount > 0
+        && (numberedCount != recordedCount || firstNumber != 1
+            || lastNumber != recordedCount)) {
+        QSqlQuery clearRecordedNumbers(db);
+        if (!clearRecordedNumbers.prepare(QStringLiteral(
+                "UPDATE sale_payments SET installment_number = NULL "
+                "WHERE sale_folio = :sale_folio "
+                "AND paid_date IS NOT NULL AND paid_amount <> 0"))) {
+            *failure = clearRecordedNumbers.lastError().text();
+            return false;
+        }
+        clearRecordedNumbers.bindValue(QStringLiteral(":sale_folio"), saleFolio);
+        if (!clearRecordedNumbers.exec()) {
+            *failure = clearRecordedNumbers.lastError().text();
+            return false;
+        }
+        clearRecordedNumbers.finish();
+
+        QSqlQuery renumberRecorded(db);
+        if (!renumberRecorded.prepare(QStringLiteral(
+                "WITH numbered_payments AS ("
+                "    SELECT id, ROW_NUMBER() OVER (ORDER BY paid_date, id) AS number "
+                "    FROM sale_payments "
+                "    WHERE sale_folio = :sale_folio "
+                "      AND paid_date IS NOT NULL AND paid_amount <> 0"
+                ") "
+                "UPDATE sale_payments AS payment "
+                "SET installment_number = numbered_payments.number "
+                "FROM numbered_payments "
+                "WHERE payment.id = numbered_payments.id"))) {
+            *failure = renumberRecorded.lastError().text();
+            return false;
+        }
+        renumberRecorded.bindValue(QStringLiteral(":sale_folio"), saleFolio);
+        if (!renumberRecorded.exec()) {
+            *failure = renumberRecorded.lastError().text();
+            return false;
+        }
+        renumberRecorded.finish();
+    }
+
+    *number = recordedCount + 1;
     return true;
 }
 
@@ -327,10 +400,14 @@ bool nextReceiptInstallmentNumber(QSqlDatabase &db, int saleFolio, int *number,
 // saldo entre las mensualidades futuras pendientes. No inserta filas nuevas.
 bool recordLatePartialPayment(QSqlDatabase &db,
                               const application::CommercialPaymentDto &payment,
-                              domain::UserRole role, QString *failure)
+                              domain::UserRole role, int *receiptSaleFolio,
+                              int *receiptInstallmentNumber,
+                              QString *failure)
 {
-    if (!failure)
+    if (!failure || !receiptSaleFolio || !receiptInstallmentNumber)
         return false;
+    *receiptSaleFolio = 0;
+    *receiptInstallmentNumber = 0;
     if (!db.transaction()) {
         *failure = db.lastError().text();
         return false;
@@ -342,8 +419,8 @@ bool recordLatePartialPayment(QSqlDatabase &db,
         return false;
     };
     int installmentNumber = 0;
-    if (!nextReceiptInstallmentNumber(db, payment.saleFolio, &installmentNumber,
-                                      failure)) {
+    if (!nextReceiptInstallmentNumber(db, payment.saleFolio, receiptSaleFolio,
+                                      &installmentNumber, failure)) {
         db.rollback();
         return false;
     }
@@ -406,11 +483,37 @@ bool recordLatePartialPayment(QSqlDatabase &db,
                         .arg(allocationError));
     }
 
+    // Los abonos de todos los pagos extraordinarios registrados se incorporan
+    // una sola vez al saldo inicial, sin depender de su posición o fecha.
+    // El texto de notas también identifica estos pagos en datos previos a la
+    // normalización del estado Adelantado.
+    QSqlQuery outstandingAdvances(db);
+    if (!outstandingAdvances.prepare(QStringLiteral(
+            "SELECT id, capital_allocation "
+            "FROM sale_payments "
+            "WHERE sale_folio = :sale_folio "
+            "AND (UPPER(BTRIM(status)) = 'ADELANTADO' "
+            "OR notes = 'Pago a Capital Extraordinario') "
+            "ORDER BY id FOR UPDATE"))) {
+        return fail(outstandingAdvances.lastError().text());
+    }
+    outstandingAdvances.bindValue(QStringLiteral(":sale_folio"), payment.saleFolio);
+    if (!outstandingAdvances.exec())
+        return fail(outstandingAdvances.lastError().text());
+    QList<application::RecordedAdvanceCapital> advances;
+    while (outstandingAdvances.next()) {
+        application::RecordedAdvanceCapital advance;
+        advance.paymentId = outstandingAdvances.value(0).toInt();
+        advance.capitalAllocation = outstandingAdvances.value(1).toDouble();
+        advances << advance;
+    }
+    outstandingAdvances.finish();
+
     double outstandingBalance = 0.0;
     QString balanceError;
-    if (!application::latePartialRemainingBalance(
+    if (!application::latePartialBalanceIncludingAdvances(
             remainingBalance + capitalAllocation, allocation.paidCapital,
-            payment.lateFee, &outstandingBalance, &balanceError)) {
+            payment.lateFee, advances, &outstandingBalance, &balanceError)) {
         return fail(QStringLiteral("No se pudo actualizar el saldo insoluto: %1")
                         .arg(balanceError));
     }
@@ -418,9 +521,9 @@ bool recordLatePartialPayment(QSqlDatabase &db,
     QSqlQuery futurePayments(db);
     if (!futurePayments.prepare(QStringLiteral(
             "SELECT id, expected_amount FROM sale_payments "
-            "WHERE sale_folio = :sale_folio AND id <> :id "
-            "AND paid_date IS NULL AND paid_amount = 0 "
-            "AND scheduled_date > :scheduled_date "
+            "WHERE sale_folio = :sale_folio AND id <> :id AND paid_date IS NULL "
+            "AND paid_amount = 0 AND (scheduled_date > :scheduled_date "
+            "OR (scheduled_date = :scheduled_date AND id > :id)) "
             "ORDER BY scheduled_date, id FOR UPDATE"))) {
         return fail(futurePayments.lastError().text());
     }
@@ -437,38 +540,11 @@ bool recordLatePartialPayment(QSqlDatabase &db,
     }
     futurePayments.finish();
 
-    // El saldo original ya incluye el capital de las cuotas posteriores. Si alguna
-    // ya fue pagada, su capital no debe amortizarse otra vez en el recálculo.
-    QSqlQuery paidCapital(db);
-    if (!paidCapital.prepare(QStringLiteral(
-            "SELECT COALESCE(SUM(capital_allocation), 0) FROM sale_payments "
-            "WHERE sale_folio = :sale_folio AND id <> :id "
-            "AND scheduled_date > :scheduled_date "
-            "AND paid_date IS NOT NULL AND paid_amount <> 0"))) {
-        return fail(paidCapital.lastError().text());
-    }
-    paidCapital.bindValue(QStringLiteral(":sale_folio"), payment.saleFolio);
-    paidCapital.bindValue(QStringLiteral(":id"), payment.folio);
-    paidCapital.bindValue(QStringLiteral(":scheduled_date"), scheduledDate);
-    if (!paidCapital.exec())
-        return fail(paidCapital.lastError().text());
-    const qint64 paidFutureCapitalCents =
-        paidCapital.next() ? qRound64(paidCapital.value(0).toDouble() * 100.0) : 0;
-    paidCapital.finish();
-
-    const qint64 outstandingCents = qRound64(outstandingBalance * 100.0);
-    if (paidFutureCapitalCents > outstandingCents) {
-        return fail(QStringLiteral(
-            "El capital ya pagado en mensualidades futuras excede el saldo pendiente. Revísalo antes de continuar."));
-    }
-    const double principalToRecalculate =
-        static_cast<double>(outstandingCents - paidFutureCapitalCents) / 100.0;
-
     QList<application::RecalculatedInstallment> recalculated;
-    if (!futureIds.isEmpty() && principalToRecalculate > 0.0) {
+    if (!futureIds.isEmpty() && outstandingBalance > 0.0) {
         QString recalculationError;
         if (!application::recalculateRemainingInstallments(
-                principalToRecalculate, futureIds.size(), interestRatePercent,
+                outstandingBalance, futureIds.size(), interestRatePercent,
                 includeInterestIva, &recalculated, &recalculationError)) {
             return fail(recalculationError);
         }
@@ -489,6 +565,7 @@ bool recordLatePartialPayment(QSqlDatabase &db,
             "status = 'Parcial', is_partial = TRUE, "
             "capital_allocation = :capital_allocation, "
             "interest_allocation = :interest_allocation, "
+            "interest_iva_allocation = :interest_iva_allocation, "
             "remaining_balance = :remaining_balance, "
             "is_waived = CASE WHEN :can_update_waiver "
             "THEN :is_waived ELSE is_waived END, "
@@ -504,6 +581,8 @@ bool recordLatePartialPayment(QSqlDatabase &db,
     update.bindValue(QStringLiteral(":payment_method"), nullIfEmpty(payment.paymentMethod));
     update.bindValue(QStringLiteral(":capital_allocation"), allocation.paidCapital);
     update.bindValue(QStringLiteral(":interest_allocation"), allocation.paidInterest);
+    update.bindValue(QStringLiteral(":interest_iva_allocation"),
+                     includeInterestIva ? QVariant(allocation.paidInterestIva) : QVariant());
     update.bindValue(QStringLiteral(":remaining_balance"), outstandingBalance);
     update.bindValue(QStringLiteral(":can_update_waiver"),
                      role == domain::UserRole::Admin);
@@ -526,6 +605,7 @@ bool recordLatePartialPayment(QSqlDatabase &db,
                 "SET expected_amount = :expected_amount, "
                 "capital_allocation = :capital_allocation, "
                 "interest_allocation = :interest_allocation, "
+                "interest_iva_allocation = :interest_iva_allocation, "
                 "remaining_balance = :remaining_balance "
                 "WHERE id = :id AND sale_folio = :sale_folio "
                 "AND paid_date IS NULL AND paid_amount = 0"))) {
@@ -540,6 +620,10 @@ bool recordLatePartialPayment(QSqlDatabase &db,
                              installment.capitalAllocation);
             future.bindValue(QStringLiteral(":interest_allocation"),
                              installment.interestAllocation);
+            future.bindValue(QStringLiteral(":interest_iva_allocation"),
+                             includeInterestIva
+                                 ? QVariant(installment.interestIvaAllocation)
+                                 : QVariant());
             future.bindValue(QStringLiteral(":remaining_balance"),
                              installment.remainingBalance);
             future.bindValue(QStringLiteral(":id"), futureIds.at(index));
@@ -568,6 +652,7 @@ bool recordLatePartialPayment(QSqlDatabase &db,
 
     if (!db.commit())
         return fail(db.lastError().text());
+    *receiptInstallmentNumber = installmentNumber;
     return true;
 }
 
@@ -746,6 +831,10 @@ application::CommercialSaleDetailsDto SqlCommercial::saleDetails(int folio, QStr
                                 paymentsQuery.value(PaymentCapital).toDouble();
                             payment.interestAllocation =
                                 paymentsQuery.value(PaymentInterest).toDouble();
+                            payment.hasInterestIvaAllocation =
+                                !paymentsQuery.value(PaymentInterestIva).isNull();
+                            payment.interestIvaAllocation =
+                                paymentsQuery.value(PaymentInterestIva).toDouble();
                             payment.remainingBalance =
                                 paymentsQuery.value(PaymentRemainingBalance).toDouble();
                             payment.vehicleAcquired = sale.vehicleAcquired;
@@ -1083,8 +1172,17 @@ bool SqlCommercial::updatePaymentStatusesForSchedule(int saleFolio,
 
 bool SqlCommercial::recordPayment(const application::CommercialPaymentDto &payment,
                                   domain::UserRole role,
+                                  int *receiptSaleFolio,
+                                  int *receiptInstallmentNumber,
                                   QString *error)
 {
+    if (!receiptSaleFolio || !receiptInstallmentNumber) {
+        if (error)
+            *error = QStringLiteral("No se pudieron devolver los datos asignados al recibo.");
+        return false;
+    }
+    *receiptSaleFolio = 0;
+    *receiptInstallmentNumber = 0;
     const bool latePartialPayment =
         payment.isPartial && payment.scheduledDate.isValid()
         && payment.paidDate > payment.scheduledDate;
@@ -1097,7 +1195,9 @@ bool SqlCommercial::recordPayment(const application::CommercialPaymentDto &payme
             if (!db.isOpen())
                 failure = db.lastError().text();
             else
-                updated = recordLatePartialPayment(db, payment, role, &failure);
+                updated = recordLatePartialPayment(
+                    db, payment, role, receiptSaleFolio,
+                    receiptInstallmentNumber, &failure);
         }
         if (!failure.isEmpty())
             m_pool.discardThreadConnection();
@@ -1116,12 +1216,14 @@ bool SqlCommercial::recordPayment(const application::CommercialPaymentDto &payme
             ConnectionPool::Handle handle = m_pool.acquire();
             QSqlDatabase &db = handle.database();
             int installmentNumber = 0;
+            int recordedSaleFolio = 0;
             if (!db.isOpen()) {
                 failure = db.lastError().text();
             } else if (!db.transaction()) {
                 failure = db.lastError().text();
-            } else if (!nextReceiptInstallmentNumber(db, payment.saleFolio,
-                                                     &installmentNumber, &failure)) {
+            } else if (!nextReceiptInstallmentNumber(
+                           db, payment.saleFolio, &recordedSaleFolio,
+                           &installmentNumber, &failure)) {
                 db.rollback();
             } else {
                 QSqlQuery currentPayment(db);
@@ -1273,6 +1375,10 @@ bool SqlCommercial::recordPayment(const application::CommercialPaymentDto &payme
                     db.rollback();
                     updated = false;
                 }
+                if (updated) {
+                    *receiptSaleFolio = recordedSaleFolio;
+                    *receiptInstallmentNumber = installmentNumber;
+                }
             }
         }
 
@@ -1308,12 +1414,14 @@ UPDATE sale_payments
         ConnectionPool::Handle handle = m_pool.acquire();
         QSqlDatabase &db = handle.database();
         int installmentNumber = 0;
+        int recordedSaleFolio = 0;
         if (!db.isOpen()) {
             failure = db.lastError().text();
         } else if (!db.transaction()) {
             failure = db.lastError().text();
-        } else if (!nextReceiptInstallmentNumber(db, payment.saleFolio,
-                                                 &installmentNumber, &failure)) {
+        } else if (!nextReceiptInstallmentNumber(
+                       db, payment.saleFolio, &recordedSaleFolio,
+                       &installmentNumber, &failure)) {
             db.rollback();
         } else {
             QSqlQuery query(db);
@@ -1357,6 +1465,10 @@ UPDATE sale_payments
                 db.rollback();
                 updated = false;
             }
+            if (updated) {
+                *receiptSaleFolio = recordedSaleFolio;
+                *receiptInstallmentNumber = installmentNumber;
+            }
         }
     }
 
@@ -1369,8 +1481,17 @@ UPDATE sale_payments
 
 bool SqlCommercial::recordExtraordinaryPayment(
     const application::CommercialExtraordinaryPaymentDto &extraordinary,
+    int *receiptSaleFolio,
+    int *receiptInstallmentNumber,
     QString *error)
 {
+    if (!receiptSaleFolio || !receiptInstallmentNumber) {
+        if (error)
+            *error = QStringLiteral("No se pudieron devolver los datos asignados al recibo.");
+        return false;
+    }
+    *receiptSaleFolio = 0;
+    *receiptInstallmentNumber = 0;
     const application::CommercialPaymentDto &payment = extraordinary.payment;
     QString failure;
     bool updated = false;
@@ -1378,12 +1499,14 @@ bool SqlCommercial::recordExtraordinaryPayment(
         ConnectionPool::Handle handle = m_pool.acquire();
         QSqlDatabase &db = handle.database();
         int installmentNumber = 0;
+        int recordedSaleFolio = 0;
         if (!db.isOpen()) {
             failure = db.lastError().text();
         } else if (!db.transaction()) {
             failure = db.lastError().text();
-        } else if (!nextReceiptInstallmentNumber(db, payment.saleFolio,
-                                                 &installmentNumber, &failure)) {
+        } else if (!nextReceiptInstallmentNumber(
+                       db, payment.saleFolio, &recordedSaleFolio,
+                       &installmentNumber, &failure)) {
             db.rollback();
         } else {
             QSqlQuery financing(db);
@@ -1392,21 +1515,7 @@ bool SqlCommercial::recordExtraordinaryPayment(
                     "EXISTS (SELECT 1 FROM vehicle_acquisitions acq "
                     "JOIN sales s ON s.vehicle_folio = acq.vehicle_folio "
                     "WHERE s.folio = fin.sale_folio), "
-                    "fin.amount_to_finance "
-                    "- COALESCE((SELECT SUM(previous.capital_allocation) "
-                    "FROM sale_payments previous "
-                    "WHERE previous.sale_folio = target_payment.sale_folio "
-                    "AND (previous.scheduled_date < target_payment.scheduled_date "
-                    "OR (previous.scheduled_date = target_payment.scheduled_date "
-                    "AND previous.id < target_payment.id))), 0) "
-                    "+ COALESCE((SELECT SUM(previous.late_fee) "
-                    "FROM sale_payments previous "
-                    "WHERE previous.sale_folio = target_payment.sale_folio "
-                    "AND previous.is_partial "
-                    "AND previous.paid_date > previous.scheduled_date "
-                    "AND (previous.scheduled_date < target_payment.scheduled_date "
-                    "OR (previous.scheduled_date = target_payment.scheduled_date "
-                    "AND previous.id < target_payment.id))), 0) "
+                    "target_payment.scheduled_date "
                     "FROM sale_payments target_payment "
                     "JOIN sale_financing fin ON fin.sale_folio = target_payment.sale_folio "
                     "WHERE target_payment.id = :id AND target_payment.sale_folio = :sale_folio "
@@ -1425,7 +1534,8 @@ bool SqlCommercial::recordExtraordinaryPayment(
                     const double monthlyRatePercent = financing.value(0).toDouble();
                     const bool vehicleAcquired = financing.value(1).toBool();
                     const qint64 outstandingCents =
-                        qRound64(financing.value(2).toDouble() * 100.0);
+                        qRound64(extraordinary.outstandingBalance * 100.0);
+                    const QDate targetScheduledDate = financing.value(2).toDate();
                     financing.finish();
 
                     QSqlQuery latest(db);
@@ -1467,7 +1577,7 @@ bool SqlCommercial::recordExtraordinaryPayment(
                                         "capital_allocation = :capital_allocation, "
                                         "interest_allocation = 0, "
                                         "remaining_balance = :remaining_balance, "
-                                        "status = :status, is_partial = :is_partial, "
+                                        "status = 'Adelantado', is_partial = :is_partial, "
                                         "payment_method = :payment_method, "
                                         "reference_number = :reference_number, "
                                         "notes = 'Pago a Capital Extraordinario', "
@@ -1486,10 +1596,6 @@ bool SqlCommercial::recordExtraordinaryPayment(
                                     update.bindValue(
                                         QStringLiteral(":remaining_balance"),
                                         static_cast<double>(remainingCents) / 100.0);
-                                    update.bindValue(
-                                        QStringLiteral(":status"),
-                                        remainingCents == 0 ? QStringLiteral("Pagado")
-                                                            : QStringLiteral("Parcial"));
                                     update.bindValue(QStringLiteral(":is_partial"),
                                                      remainingCents != 0);
                                     update.bindValue(
@@ -1512,49 +1618,97 @@ bool SqlCommercial::recordExtraordinaryPayment(
                                         failure = QStringLiteral(
                                             "La mensualidad ya fue registrada. Actualiza el detalle e inténtalo nuevamente.");
                                     } else if (remainingCents > 0) {
-                                        const qint64 interestCents = qRound64(
-                                            static_cast<double>(remainingCents)
-                                            * monthlyRatePercent / 100.0);
-                                        const qint64 vatCents = vehicleAcquired
-                                            ? qRound64(static_cast<double>(interestCents)
-                                                       * 0.16)
-                                            : 0;
-                                        const qint64 expectedCents =
-                                            remainingCents + interestCents + vatCents;
-                                        QSqlQuery remainder(db);
-                                        if (!remainder.prepare(QStringLiteral(
-                                                "INSERT INTO sale_payments "
-                                                "(sale_folio, installment_number, scheduled_date, "
-                                                "expected_amount, paid_date, paid_amount, "
-                                                "capital_allocation, interest_allocation, "
-                                                "remaining_balance, late_fee, status, is_partial, "
-                                                "is_waived, payment_method, reference_number, notes) "
-                                                "SELECT :sale_folio, NULL, scheduled_date, "
-                                                ":expected_amount, NULL, 0, :capital_allocation, "
-                                                ":interest_allocation, 0, 0, 'Pendiente', FALSE, "
-                                                "FALSE, NULL, NULL, NULL "
-                                                "FROM sale_payments WHERE id = :id "
-                                                "AND sale_folio = :sale_folio"))) {
-                                            failure = remainder.lastError().text();
-                                        } else {
-                                            remainder.bindValue(
-                                                QStringLiteral(":sale_folio"), payment.saleFolio);
-                                            remainder.bindValue(
-                                                QStringLiteral(":expected_amount"),
-                                                static_cast<double>(expectedCents) / 100.0);
-                                            remainder.bindValue(
-                                                QStringLiteral(":capital_allocation"),
-                                                static_cast<double>(remainingCents) / 100.0);
-                                            remainder.bindValue(
-                                                QStringLiteral(":interest_allocation"),
-                                                static_cast<double>(interestCents) / 100.0);
-                                            remainder.bindValue(
-                                                QStringLiteral(":id"), payment.folio);
-                                            if (!remainder.exec())
+                                        QList<application::RecalculatedInstallment> remainderPlan;
+                                        if (!application::recalculateRemainingInstallments(
+                                                static_cast<double>(remainingCents) / 100.0,
+                                                1, monthlyRatePercent, vehicleAcquired,
+                                                &remainderPlan, &failure)) {
+                                            failure = QStringLiteral(
+                                                "No se pudo recalcular el saldo posterior al pago extraordinario: %1")
+                                                          .arg(failure);
+                                        }
+                                        if (failure.isEmpty()) {
+                                            const application::RecalculatedInstallment
+                                                &remainderInstallment = remainderPlan.first();
+                                            QSqlQuery remainder(db);
+                                            if (!remainder.prepare(QStringLiteral(
+                                                    "INSERT INTO sale_payments "
+                                                    "(sale_folio, installment_number, scheduled_date, "
+                                                    "expected_amount, paid_date, paid_amount, "
+                                                    "capital_allocation, interest_allocation, "
+                                                    "remaining_balance, late_fee, status, is_partial, "
+                                                    "is_waived, payment_method, reference_number, notes) "
+                                                    "VALUES (:sale_folio, NULL, :scheduled_date, "
+                                                    ":expected_amount, NULL, 0, :capital_allocation, "
+                                                    ":interest_allocation, :remaining_balance, 0, "
+                                                    "'Pendiente', FALSE, FALSE, NULL, NULL, NULL) "
+                                                    "RETURNING id"))) {
                                                 failure = remainder.lastError().text();
-                                            else if (remainder.numRowsAffected() != 1)
-                                                failure = QStringLiteral(
-                                                    "No se pudo crear la mensualidad del saldo pendiente.");
+                                            } else {
+                                                remainder.bindValue(
+                                                    QStringLiteral(":sale_folio"),
+                                                    payment.saleFolio);
+                                                remainder.bindValue(
+                                                    QStringLiteral(":scheduled_date"),
+                                                    targetScheduledDate);
+                                                remainder.bindValue(
+                                                    QStringLiteral(":expected_amount"),
+                                                    remainderInstallment.expectedAmount);
+                                                remainder.bindValue(
+                                                    QStringLiteral(":capital_allocation"),
+                                                    remainderInstallment.capitalAllocation);
+                                                remainder.bindValue(
+                                                    QStringLiteral(":interest_allocation"),
+                                                    remainderInstallment.interestAllocation);
+                                                remainder.bindValue(
+                                                    QStringLiteral(":remaining_balance"),
+                                                    remainderInstallment.remainingBalance);
+                                                if (!remainder.exec()) {
+                                                    failure = remainder.lastError().text();
+                                                } else if (!remainder.next()) {
+                                                    failure = QStringLiteral(
+                                                        "No se pudo confirmar la mensualidad recalculada del saldo pendiente.");
+                                                } else {
+                                                    const int remainderId = remainder.value(0).toInt();
+                                                    remainder.finish();
+                                                    QSqlQuery persistRecalculation(db);
+                                                    if (!persistRecalculation.prepare(QStringLiteral(
+                                                            "UPDATE sale_payments "
+                                                            "SET expected_amount = :expected_amount, "
+                                                            "capital_allocation = :capital_allocation, "
+                                                            "interest_allocation = :interest_allocation, "
+                                                            "remaining_balance = :remaining_balance "
+                                                            "WHERE id = :id AND sale_folio = :sale_folio "
+                                                            "AND paid_date IS NULL AND paid_amount = 0"))) {
+                                                        failure = persistRecalculation.lastError().text();
+                                                    } else {
+                                                        persistRecalculation.bindValue(
+                                                            QStringLiteral(":expected_amount"),
+                                                            remainderInstallment.expectedAmount);
+                                                        persistRecalculation.bindValue(
+                                                            QStringLiteral(":capital_allocation"),
+                                                            remainderInstallment.capitalAllocation);
+                                                        persistRecalculation.bindValue(
+                                                            QStringLiteral(":interest_allocation"),
+                                                            remainderInstallment.interestAllocation);
+                                                        persistRecalculation.bindValue(
+                                                            QStringLiteral(":remaining_balance"),
+                                                            remainderInstallment.remainingBalance);
+                                                        persistRecalculation.bindValue(
+                                                            QStringLiteral(":id"), remainderId);
+                                                        persistRecalculation.bindValue(
+                                                            QStringLiteral(":sale_folio"),
+                                                            payment.saleFolio);
+                                                        if (!persistRecalculation.exec()) {
+                                                            failure = persistRecalculation.lastError().text();
+                                                        } else if (persistRecalculation.numRowsAffected()
+                                                                   != 1) {
+                                                            failure = QStringLiteral(
+                                                                "No se pudieron guardar los importes recalculados en la mensualidad pendiente.");
+                                                        }
+                                                    }
+                                                }
+                                            }
                                         }
                                     }
                                     updated = failure.isEmpty();
@@ -1570,6 +1724,10 @@ bool SqlCommercial::recordExtraordinaryPayment(
             if (!failure.isEmpty()) {
                 db.rollback();
                 updated = false;
+            }
+            if (updated) {
+                *receiptSaleFolio = recordedSaleFolio;
+                *receiptInstallmentNumber = installmentNumber;
             }
         }
     }

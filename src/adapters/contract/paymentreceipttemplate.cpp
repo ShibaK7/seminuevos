@@ -96,9 +96,15 @@ QString PaymentReceiptTemplate::fillTemplate(
 QString PaymentReceiptTemplate::suggestedFileName(
     const application::CommercialPaymentDto &payment)
 {
+    return suggestedFileName(QString::number(payment.saleFolio),
+                             QString::number(payment.installmentNumber));
+}
+
+QString PaymentReceiptTemplate::suggestedFileName(const QString &saleFolio,
+                                                    const QString &installmentNumber)
+{
     return QStringLiteral("recibo_de_pago_%1_%2.pdf")
-        .arg(payment.saleFolio)
-        .arg(payment.installmentNumber);
+        .arg(saleFolio, installmentNumber);
 }
 
 bool PaymentReceiptTemplate::writePdf(const QString &html, const QString &outputPath,

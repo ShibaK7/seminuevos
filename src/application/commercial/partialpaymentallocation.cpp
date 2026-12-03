@@ -1,8 +1,8 @@
 #include "application/commercial/partialpaymentallocation.h"
 
-#include <QtGlobal>
-
 #include <cmath>
+#include <QSet>
+#include <QtGlobal>
 
 namespace application {
 namespace {
@@ -198,6 +198,68 @@ bool latePartialRemainingBalance(double balanceBeforePayment,
     return true;
 }
 
+bool latePartialBalanceIncludingAdvances(
+    double balanceBeforePayment, double paidCapital, double lateFee,
+    const QList<RecordedAdvanceCapital> &advances, double *result,
+    QString *error)
+{
+    if (!result) {
+        if (error)
+            *error = QStringLiteral(
+                "No se recibió dónde guardar el saldo insoluto.");
+        return false;
+    }
+
+    double balanceAfterPartial = 0.0;
+    if (!latePartialRemainingBalance(balanceBeforePayment, paidCapital, lateFee,
+                                     &balanceAfterPartial, error)) {
+        return false;
+    }
+
+    qint64 balanceCents = 0;
+    if (!toCents(balanceAfterPartial, &balanceCents)) {
+        if (error)
+            *error = QStringLiteral("El saldo insoluto calculado no es válido.");
+        return false;
+    }
+
+    qint64 advancesCents = 0;
+    QSet<int> countedPaymentIds;
+    for (const RecordedAdvanceCapital &advance : advances) {
+        if (advance.paymentId <= 0) {
+            if (error)
+                *error = QStringLiteral(
+                    "Se encontró un pago extraordinario sin folio válido.");
+            return false;
+        }
+        if (countedPaymentIds.contains(advance.paymentId))
+            continue;
+
+        qint64 capitalCents = 0;
+        if (!toCents(advance.capitalAllocation, &capitalCents)
+            || advancesCents > kMaximumMoneyCents - capitalCents) {
+            if (error)
+                *error = QStringLiteral(
+                    "El abono extraordinario a capital no es válido.");
+            return false;
+        }
+        countedPaymentIds.insert(advance.paymentId);
+        advancesCents += capitalCents;
+    }
+
+    if (advancesCents > balanceCents) {
+        if (error)
+            *error = QStringLiteral(
+                "Los pagos extraordinarios pendientes de incorporar exceden el saldo insoluto calculado.");
+        return false;
+    }
+
+    *result = fromCents(balanceCents - advancesCents);
+    if (error)
+        error->clear();
+    return true;
+}
+
 bool recalculateRemainingInstallments(
     double principal, int installmentCount, double monthlyInterestRatePercent,
     bool includeInterestIva, QList<RecalculatedInstallment> *installments,
@@ -243,6 +305,7 @@ bool recalculateRemainingInstallments(
         installment.expectedAmount = fromCents(paymentCents);
         installment.capitalAllocation = fromCents(capitalCents);
         installment.interestAllocation = fromCents(interestCents);
+        installment.interestIvaAllocation = fromCents(interestIvaCents);
         installment.remainingBalance = fromCents(balanceCents);
         result << installment;
     }

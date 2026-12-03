@@ -49,6 +49,8 @@ struct CommercialPaymentDto
     double lateFee = 0.0;
     double capitalAllocation = 0.0;
     double interestAllocation = 0.0;
+    double interestIvaAllocation = 0.0;
+    bool hasInterestIvaAllocation = false;
     double remainingBalance = 0.0;
     bool vehicleAcquired = false;
     bool isPartial = false;
@@ -61,7 +63,7 @@ struct CommercialExtraordinaryPaymentDto
     CommercialPaymentDto payment;
     QDate paidDate;
     double paidAmount = 0.0;
-    int displayNumber = 0;
+    double outstandingBalance = 0.0;
     QString paymentMethod;
     QString referenceNumber;
 };
@@ -128,6 +130,8 @@ struct CommercialSaleRegistrationDetailsResultDto
 struct CommercialWriteResultDto
 {
     bool ok = false;
+    int saleFolio = 0;
+    int installmentNumber = 0;
     QString errorMessage;
 };
 

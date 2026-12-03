@@ -266,10 +266,11 @@ CREATE TABLE sale_payments (
     paid_amount NUMERIC(12, 2) DEFAULT 0.00,
     capital_allocation NUMERIC(12, 2) DEFAULT 0.00,
     interest_allocation NUMERIC(12, 2) DEFAULT 0.00,
+    interest_iva_allocation NUMERIC(12, 2),
     remaining_balance NUMERIC(12, 2) NOT NULL,
     late_fee NUMERIC(12, 2) DEFAULT 0.00,
     status VARCHAR(20) DEFAULT 'Pendiente' CHECK (
-        status IN ('Pendiente', 'Pagado', 'Parcial', 'Atrasado')
+        status IN ('Pendiente', 'Pagado', 'Parcial', 'Atrasado', 'Adelantado')
     ),
     is_partial BOOLEAN DEFAULT FALSE,
     is_waived BOOLEAN DEFAULT FALSE,

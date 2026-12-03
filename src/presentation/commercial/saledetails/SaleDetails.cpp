@@ -31,6 +31,53 @@ QString displayDate(const QDate &date)
     return date.isValid() ? date.toString(QStringLiteral("dd/MM/yyyy")) : QString();
 }
 
+bool isRecordedPayment(const application::CommercialPaymentDto &payment)
+{
+    return payment.paidDate.isValid() && payment.paidAmount != 0.0;
+}
+
+bool hasAppliedCharge(const application::CommercialPaymentDto &payment)
+{
+    return payment.paidAmount != 0.0;
+}
+
+bool scheduledBefore(const application::CommercialPaymentDto &left,
+                     const application::CommercialPaymentDto &right)
+{
+    if (left.scheduledDate.isValid() != right.scheduledDate.isValid())
+        return left.scheduledDate.isValid();
+    if (left.scheduledDate.isValid() && left.scheduledDate != right.scheduledDate)
+        return left.scheduledDate < right.scheduledDate;
+    if (left.installmentNumber == 0 && right.installmentNumber != 0)
+        return false;
+    if (right.installmentNumber == 0 && left.installmentNumber != 0)
+        return true;
+    if (left.installmentNumber != right.installmentNumber)
+        return left.installmentNumber < right.installmentNumber;
+    return left.folio < right.folio;
+}
+
+const application::CommercialPaymentDto *nextNormalPayment(
+    const application::CommercialSaleDetailsDto &details)
+{
+    const application::CommercialPaymentDto *next = nullptr;
+    for (const application::CommercialPaymentDto &payment : details.payments) {
+        if (payment.paidDate.isValid() || hasAppliedCharge(payment))
+            continue;
+        if (!next || scheduledBefore(payment, *next))
+            next = &payment;
+    }
+    return next;
+}
+
+int nextPaymentNumber(const application::CommercialSaleDetailsDto &details)
+{
+    return static_cast<int>(std::count_if(
+               details.payments.cbegin(), details.payments.cend(),
+               isRecordedPayment))
+           + 1;
+}
+
 enum PaymentColumn {
     ColLetter = 0,
     ColStatus,
@@ -195,10 +242,7 @@ void SaleDetails::showSaleDetails(const application::CommercialSaleDetailsDto &d
     ui->originalDueValue->setText(money(details.originalDueAmount));
     ui->balanceDueValue->setText(money(details.balanceDue));
     const auto realizedPaymentCount = std::count_if(
-        details.payments.cbegin(), details.payments.cend(),
-        [](const application::CommercialPaymentDto &payment) {
-            return payment.paidDate.isValid() && payment.paidAmount != 0.0;
-        });
+        details.payments.cbegin(), details.payments.cend(), isRecordedPayment);
     const qsizetype remainingPaymentCount = details.payments.size() - realizedPaymentCount;
     ui->paymentsTitle->setText(
         QStringLiteral("Pagos realizados (%1) | Restantes (%2)")
@@ -206,49 +250,41 @@ void SaleDetails::showSaleDetails(const application::CommercialSaleDetailsDto &d
             .arg(remainingPaymentCount));
 
     QList<application::CommercialPaymentDto> sortedPayments = details.payments;
-    std::stable_sort(sortedPayments.begin(), sortedPayments.end(),
-                     [](const application::CommercialPaymentDto &left,
-                        const application::CommercialPaymentDto &right) {
-                         if (left.scheduledDate.isValid() != right.scheduledDate.isValid())
-                             return left.scheduledDate.isValid();
-                         if (left.scheduledDate.isValid()
-                             && left.scheduledDate != right.scheduledDate) {
-                             return left.scheduledDate < right.scheduledDate;
-                         }
-                         if (left.installmentNumber == 0
-                             && right.installmentNumber != 0) {
-                             return false;
-                         }
-                         if (right.installmentNumber == 0
-                             && left.installmentNumber != 0) {
-                             return true;
-                         }
-                         return left.installmentNumber < right.installmentNumber;
-                     });
+    std::stable_sort(sortedPayments.begin(), sortedPayments.end(), scheduledBefore);
 
     ui->paymentsTable->setRowCount(sortedPayments.size());
     // Cada saldo insoluto parte del saldo final de la fila anterior; el cargo
     // tardío capitalizado sólo se suma en la fila del pago parcial atrasado.
     double outstandingBalance = details.amountToFinance;
+    bool hasRecalculatedAfterLatePayment = false;
     for (qsizetype row = 0; row < sortedPayments.size(); ++row) {
         const application::CommercialPaymentDto &payment = sortedPayments.at(row);
         const auto setText = [this, row](int column, const QString &text) {
             ui->paymentsTable->setItem(row, column, new QTableWidgetItem(text));
         };
-        setText(ColLetter, QString::number(row + 1));
+        const bool paymentAlreadyDated = payment.paidDate.isValid();
+        const bool latePartialPayment =
+            payment.isPartial && payment.scheduledDate.isValid()
+            && paymentAlreadyDated && payment.paidDate > payment.scheduledDate;
+        const double capitalizedLateFee = latePartialPayment ? payment.lateFee : 0.0;
+        const double displayedOutstandingBalance = paymentAlreadyDated
+            ? qMax(0.0, payment.remainingBalance + payment.capitalAllocation
+                            - capitalizedLateFee)
+            : hasRecalculatedAfterLatePayment
+                ? qMax(0.0, payment.remainingBalance + payment.capitalAllocation)
+            : outstandingBalance;
+        setText(ColLetter, isRecordedPayment(payment)
+                               ? QString::number(payment.installmentNumber)
+                               : QString());
         ui->paymentsTable->item(row, ColLetter)->setData(Qt::UserRole, payment.folio);
         ui->paymentsTable->item(row, ColLetter)->setData(
-            Qt::UserRole + 1, outstandingBalance);
+            Qt::UserRole + 1, displayedOutstandingBalance);
         setText(ColStatus, payment.status);
         setText(ColPaymentMethod, payment.paymentMethod);
         setText(ColScheduledDate, displayDate(payment.scheduledDate));
         setText(ColPaidDate, displayDate(payment.paidDate));
         setText(ColMonthlyPayment, money(payment.paidAmount));
-        setText(ColSaldoInsoluto, money(outstandingBalance));
-        const bool latePartialPayment =
-            payment.isPartial && payment.scheduledDate.isValid()
-            && payment.paidDate.isValid() && payment.paidDate > payment.scheduledDate;
-        const double capitalizedLateFee = latePartialPayment ? payment.lateFee : 0.0;
+        setText(ColSaldoInsoluto, money(displayedOutstandingBalance));
         outstandingBalance = qMax(
             0.0, qRound64((outstandingBalance - payment.capitalAllocation
                            + capitalizedLateFee) * 100.0) / 100.0);
@@ -257,13 +293,18 @@ void SaleDetails::showSaleDetails(const application::CommercialSaleDetailsDto &d
         setText(ColInterest, money(payment.interestAllocation));
         if (showInterestVat)
             setText(ColInterestVat,
-                    money(qRound64(payment.interestAllocation * 0.16 * 100.0) / 100.0));
+                    money(payment.hasInterestIvaAllocation
+                              ? payment.interestIvaAllocation
+                              : qRound64(payment.interestAllocation * 0.16 * 100.0)
+                                    / 100.0));
         setText(visibleColumn(ColAdditionalInterest, showInterestVat), money(payment.lateFee));
         setText(visibleColumn(ColBalance, showInterestVat), money(payment.remainingBalance));
         auto *notes = new QTableWidgetItem(payment.notes);
         notes->setTextAlignment(Qt::AlignLeft | Qt::AlignVCenter);
         ui->paymentsTable->setItem(
             row, visibleColumn(ColNotes, showInterestVat), notes);
+        hasRecalculatedAfterLatePayment =
+            hasRecalculatedAfterLatePayment || latePartialPayment;
     }
     ui->paymentsTable->resizeRowsToContents();
 
@@ -287,27 +328,27 @@ void SaleDetails::showNextPaymentEntry(
         return;
     }
 
-    int letterNumber = 0;
+    bool paymentFoundInTable = false;
     for (int row = 0; row < ui->paymentsTable->rowCount(); ++row) {
         const QTableWidgetItem *letter = ui->paymentsTable->item(row, ColLetter);
         if (letter && letter->data(Qt::UserRole).toInt() == result.payment.folio) {
-            letterNumber = row + 1;
+            paymentFoundInTable = true;
             break;
         }
     }
-    if (letterNumber == 0) {
+    if (!paymentFoundInTable) {
         showSaleDetailsError(
             QStringLiteral("No se encontró la mensualidad pendiente en la tabla. Actualiza el detalle e inténtalo nuevamente."));
         return;
     }
 
-    openPaymentDialog(result.payment, letterNumber);
+    openPaymentDialog(result.payment, nextPaymentNumber(m_saleDetails));
 }
 
 void SaleDetails::openPaymentDialog(
-    const application::CommercialPaymentDto &payment, int letterNumber)
+    const application::CommercialPaymentDto &payment, int paymentNumber)
 {
-    DialogPayment dialog(payment, letterNumber, m_role == domain::UserRole::Admin, this);
+    DialogPayment dialog(payment, paymentNumber, m_role == domain::UserRole::Admin, this);
     m_paymentDialog = &dialog;
     connect(&dialog, &DialogPayment::submitted,
             this, &SaleDetails::paymentEntrySubmitted);
@@ -315,10 +356,10 @@ void SaleDetails::openPaymentDialog(
     m_paymentDialog = nullptr;
 }
 
-void SaleDetails::paymentEntrySaved()
+void SaleDetails::paymentEntrySaved(int saleFolio, int installmentNumber)
 {
     if (m_paymentDialog)
-        m_paymentDialog->finishSave();
+        m_paymentDialog->saveReceiptFromDatabase(saleFolio, installmentNumber);
 }
 
 void SaleDetails::extraordinaryPaymentSaved(
@@ -380,7 +421,8 @@ void SaleDetails::onAddPaymentRequested()
     }
     if (selected->paidDate.isValid()) {
         QMessageBox::information(this, QStringLiteral("Pago extraordinario"),
-                                 QStringLiteral("La mensualidad seleccionada ya tiene fecha de pago."));
+                                 QStringLiteral(
+                                     "La mensualidad seleccionada ya se encuentra pagada. No es posible agregar un pago extraordinario"));
         return;
     }
 
@@ -416,7 +458,7 @@ void SaleDetails::onAddPaymentRequested()
     }
 
     ExtraordinaryPaymentDialog dialog(
-        *selected, row + 1, outstandingBalance, this);
+        *selected, nextPaymentNumber(m_saleDetails), outstandingBalance, this);
     m_extraordinaryPaymentDialog = &dialog;
     connect(&dialog, &ExtraordinaryPaymentDialog::submitted,
             m_presenter, &presentation::CommercialSaleDetailsPresenter::
@@ -439,17 +481,24 @@ void SaleDetails::onPaymentRowDoubleClicked(int row)
                              QStringLiteral("No se encontraron los datos del pago seleccionado."));
         return;
     }
-    if (payment->paidDate.isValid()) {
+    if (isRecordedPayment(*payment)) {
+        QMessageBox::information(this, QStringLiteral("Agregar pago"),
+                                 QStringLiteral("Este pago ya fue registrado"));
+        return;
+    }
+    const application::CommercialPaymentDto *next = nextNormalPayment(m_saleDetails);
+    if (!next || next->folio != payment->folio) {
         QMessageBox::information(
             this, QStringLiteral("Agregar pago"),
-            QStringLiteral("El pago de esa mensualidad ya fue cubierto."));
+            QStringLiteral(
+                "Para poder registrar el pago normal, se debe realizar el pago sobre la mensualidad pendiente más próxima"));
         return;
     }
 
     application::CommercialPaymentLookupResultDto result;
     result.payment = *payment;
     result.found = true;
-    openPaymentDialog(result.payment, row + 1);
+    openPaymentDialog(result.payment, nextPaymentNumber(m_saleDetails));
 }
 
 void SaleDetails::onPrintRequested()

@@ -33,7 +33,7 @@ public:
     void showSaleDetails(const application::CommercialSaleDetailsDto &details) override;
     void showNextPaymentEntry(
         const application::CommercialPaymentLookupResultDto &result) override;
-    void paymentEntrySaved() override;
+    void paymentEntrySaved(int saleFolio, int installmentNumber) override;
     void extraordinaryPaymentSaved(
         const application::CommercialPaymentDto &payment) override;
     void showPaymentEntrySaveError(const QString &message) override;
@@ -61,7 +61,7 @@ private:
     void onPaymentRowDoubleClicked(int row);
     void onPrintRequested();
     void openPaymentDialog(const application::CommercialPaymentDto &payment,
-                           int letterNumber);
+                           int paymentNumber);
 
     Ui::SaleDetails *ui;
     const domain::UserRole m_role;

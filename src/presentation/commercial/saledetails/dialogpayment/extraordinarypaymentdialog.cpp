@@ -30,11 +30,10 @@ QLineEdit *readOnlyField(const QString &text, QWidget *parent)
 } // namespace
 
 ExtraordinaryPaymentDialog::ExtraordinaryPaymentDialog(
-    const application::CommercialPaymentDto &payment, int displayNumber,
+    const application::CommercialPaymentDto &payment, int paymentNumber,
     double outstandingBalance, QWidget *parent)
     : QDialog(parent)
     , m_payment(payment)
-    , m_displayNumber(displayNumber)
     , m_outstandingBalance(outstandingBalance)
 {
     setObjectName(QStringLiteral("extraordinaryPaymentDialog"));
@@ -52,7 +51,7 @@ ExtraordinaryPaymentDialog::ExtraordinaryPaymentDialog(
     folioField->setObjectName(QStringLiteral("extraordinarySaleFolio"));
     folioRow->addWidget(folioField, 2);
     folioRow->addWidget(new QLabel(QStringLiteral("No:"), this));
-    auto *numberField = readOnlyField(QString::number(displayNumber), this);
+    auto *numberField = readOnlyField(QString::number(paymentNumber), this);
     numberField->setObjectName(QStringLiteral("extraordinaryReceiptNumber"));
     folioRow->addWidget(numberField, 1);
     layout->addLayout(folioRow);
@@ -214,10 +213,10 @@ void ExtraordinaryPaymentDialog::submit()
 
     application::CommercialExtraordinaryPaymentDto submitted;
     submitted.payment = m_payment;
-    submitted.payment.installmentNumber = m_displayNumber;
+    submitted.payment.installmentNumber = 0;
     submitted.paidDate = paidDate;
     submitted.paidAmount = amount;
-    submitted.displayNumber = m_displayNumber;
+    submitted.outstandingBalance = m_outstandingBalance;
     submitted.paymentMethod = paymentMethod;
     submitted.referenceNumber = paymentMethod == QStringLiteral("Transferencia")
                                     ? referenceNumber : QString();
