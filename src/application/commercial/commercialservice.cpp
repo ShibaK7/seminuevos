@@ -86,7 +86,7 @@ CommercialWriteResultDto CommercialService::recordPayment(
         QStringLiteral("Parcial"), QStringLiteral("Atrasado")
     };
 
-    if (payment.folio <= 0 || payment.saleFolio <= 0 || payment.installmentNumber <= 0) {
+    if (payment.folio <= 0 || payment.saleFolio <= 0) {
         result.errorMessage = QStringLiteral("No se identificó correctamente la cuota de pago.");
     } else if (!payment.paidDate.isValid()
                || payment.paidDate < today.addMonths(-3) || payment.paidDate > today) {
@@ -108,7 +108,8 @@ CommercialWriteResultDto CommercialService::recordPayment(
     if (!result.errorMessage.isEmpty())
         return result;
 
-    result.ok = m_writer.recordPayment(payment, role, &result.errorMessage);
+    result.ok = m_writer.recordPayment(payment, role, &result.saleFolio,
+                                       &result.installmentNumber, &result.errorMessage);
     return result;
 }
 
@@ -126,6 +127,11 @@ CommercialWriteResultDto CommercialService::recordExtraordinaryPayment(
     } else if (!validMoney(payment.paidAmount) || payment.paidAmount <= 0.0) {
         result.errorMessage = QStringLiteral(
             "El monto recibido debe ser mayor a cero y tener hasta dos decimales.");
+    } else if (!validMoney(payment.outstandingBalance)
+               || payment.outstandingBalance <= 0.0
+               || payment.paidAmount > payment.outstandingBalance) {
+        result.errorMessage = QStringLiteral(
+            "El saldo insoluto debe ser válido y cubrir el monto recibido.");
     } else if (payment.paymentMethod != QStringLiteral("Efectivo")
                && payment.paymentMethod != QStringLiteral("Transferencia")) {
         result.errorMessage = QStringLiteral("Selecciona una forma de pago válida.");
@@ -137,7 +143,9 @@ CommercialWriteResultDto CommercialService::recordExtraordinaryPayment(
         result.errorMessage = QStringLiteral(
             "El número de referencia no puede exceder 100 caracteres.");
     } else {
-        result.ok = m_writer.recordExtraordinaryPayment(payment, &result.errorMessage);
+        result.ok = m_writer.recordExtraordinaryPayment(
+            payment, &result.saleFolio, &result.installmentNumber,
+            &result.errorMessage);
     }
     return result;
 }

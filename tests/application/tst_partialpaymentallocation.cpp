@@ -26,6 +26,33 @@ private slots:
         QCOMPARE(allocation.remainderRemainingBalance, 115500.0);
     }
 
+    void distributesLateConsignmentPaymentProportionally()
+    {
+        application::ProportionalPartialPaymentAllocation allocation;
+        QString error;
+
+        QVERIFY2(application::allocateProportionalPartialPayment(
+                     100.0, 35.0, 70.0, 30.0, 1000.0, false,
+                     &allocation, &error),
+                 qPrintable(error));
+        QCOMPARE(allocation.paidCapital, 24.5);
+        QCOMPARE(allocation.paidInterest, 10.5);
+    }
+
+    void distributesLateAcquisitionPaymentProportionallyAcrossThreeConcepts()
+    {
+        application::ProportionalPartialPaymentAllocation allocation;
+        QString error;
+
+        QVERIFY2(application::allocateProportionalPartialPayment(
+                     932.0, 350.0, 700.0, 200.0, 1000.0, true,
+                     &allocation, &error),
+                 qPrintable(error));
+        QCOMPARE(allocation.paidCapital, 262.88);
+        QCOMPARE(allocation.paidInterest, 75.1);
+        QCOMPARE(allocation.paidInterestIva, 12.02);
+    }
+
     void distributesEarlyAcquisitionPaymentAcrossCapitalInterestAndIva()
     {
         application::ProportionalPartialPaymentAllocation allocation;
@@ -129,6 +156,73 @@ private slots:
         QVERIFY(!error.isEmpty());
     }
 
+    void latePartialBalanceIncludesAdvancesRegardlessOfPositionAndOnlyOnce()
+    {
+        QList<application::RecordedAdvanceCapital> advances;
+        advances << application::RecordedAdvanceCapital{
+                        100, 1000.0}
+                 << application::RecordedAdvanceCapital{101, 2000.0}
+                 << application::RecordedAdvanceCapital{102, 3000.0}
+                 << application::RecordedAdvanceCapital{103, 4000.0}
+                 << application::RecordedAdvanceCapital{104, 5000.0}
+                 << application::RecordedAdvanceCapital{100, 1000.0};
+
+        double balance = 0.0;
+        QString error;
+        QVERIFY2(application::latePartialBalanceIncludingAdvances(
+                     120000.0, 3000.0, 500.0, advances, &balance, &error),
+                 qPrintable(error));
+        QCOMPARE(balance, 102500.0);
+    }
+
+    void latePartialBalanceRejectsAdvancesExceedingUpdatedBalance()
+    {
+        QList<application::RecordedAdvanceCapital> advances;
+        advances << application::RecordedAdvanceCapital{
+            2, 1100.0};
+
+        double balance = 0.0;
+        QString error;
+        QVERIFY(!application::latePartialBalanceIncludingAdvances(
+            1000.0, 100.0, 0.0, advances, &balance, &error));
+        QVERIFY(!error.isEmpty());
+    }
+
+    void latePartialRecalculationStartsFromBalanceAfterRecordedAdvance()
+    {
+        const QList<application::RecordedAdvanceCapital> advances{
+            {200, 2000.0}
+        };
+        double balance = 0.0;
+        QString error;
+
+        QVERIFY2(application::latePartialBalanceIncludingAdvances(
+                     167900.0, 705.42, 1003.54, advances, &balance, &error),
+                 qPrintable(error));
+        QCOMPARE(balance, 166198.12);
+
+        QList<application::RecalculatedInstallment> installments;
+        QVERIFY2(application::recalculateRemainingInstallments(
+                     balance, 2, 3.0, true, &installments, &error),
+                 qPrintable(error));
+        QCOMPARE(installments.size(), 2);
+        QCOMPARE(installments.first().capitalAllocation, 83099.06);
+        QCOMPARE(installments.first().interestAllocation, 4985.94);
+        QCOMPARE(installments.first().interestIvaAllocation, 797.75);
+        QCOMPARE(installments.first().expectedAmount, 88882.75);
+        QCOMPARE(installments.first().remainingBalance, 83099.06);
+        QCOMPARE(installments.last().remainingBalance, 0.0);
+
+        QVERIFY2(application::recalculateRemainingInstallments(
+                     balance, 2, 3.0, false, &installments, &error),
+                 qPrintable(error));
+        QCOMPARE(installments.first().capitalAllocation, 83099.06);
+        QCOMPARE(installments.first().interestAllocation, 4985.94);
+        QCOMPARE(installments.first().interestIvaAllocation, 0.0);
+        QCOMPARE(installments.first().expectedAmount, 88085.0);
+        QCOMPARE(installments.first().remainingBalance, 83099.06);
+    }
+
     void recalculateRemainingInstallmentsMatchesOriginalProjection()
     {
         QList<application::RecalculatedInstallment> installments;
@@ -140,10 +234,12 @@ private slots:
         QCOMPARE(installments.size(), 4);
         QCOMPARE(installments.at(0).capitalAllocation, 24800.0);
         QCOMPARE(installments.at(0).interestAllocation, 2976.0);
+        QCOMPARE(installments.at(0).interestIvaAllocation, 476.16);
         QCOMPARE(installments.at(0).expectedAmount, 28252.16);
         QCOMPARE(installments.at(0).remainingBalance, 74400.0);
         QCOMPARE(installments.at(3).capitalAllocation, 24800.0);
         QCOMPARE(installments.at(3).interestAllocation, 744.0);
+        QCOMPARE(installments.at(3).interestIvaAllocation, 119.04);
         QCOMPARE(installments.at(3).expectedAmount, 25663.04);
         QCOMPARE(installments.at(3).remainingBalance, 0.0);
 
@@ -171,6 +267,32 @@ private slots:
         QCOMPARE(installments.at(1).remainingBalance, 33.33);
         QCOMPARE(installments.at(2).capitalAllocation, 33.33);
         QCOMPARE(installments.at(2).remainingBalance, 0.0);
+    }
+
+    void recalculatesExtraordinaryPaymentRemainderFromReducedPrincipal()
+    {
+        QList<application::RecalculatedInstallment> installments;
+        QString error;
+
+        QVERIFY2(application::recalculateRemainingInstallments(
+                     13472.55, 1, 3.0, true, &installments, &error),
+                 qPrintable(error));
+        QCOMPARE(installments.size(), 1);
+        QCOMPARE(installments.first().capitalAllocation, 13472.55);
+        QCOMPARE(installments.first().interestAllocation, 404.18);
+        QCOMPARE(installments.first().interestIvaAllocation, 64.67);
+        QCOMPARE(installments.first().expectedAmount, 13941.40);
+        QCOMPARE(installments.first().remainingBalance, 0.0);
+
+        QVERIFY2(application::recalculateRemainingInstallments(
+                     13472.55, 1, 3.0, false, &installments, &error),
+                 qPrintable(error));
+        QCOMPARE(installments.size(), 1);
+        QCOMPARE(installments.first().capitalAllocation, 13472.55);
+        QCOMPARE(installments.first().interestAllocation, 404.18);
+        QCOMPARE(installments.first().interestIvaAllocation, 0.0);
+        QCOMPARE(installments.first().expectedAmount, 13876.73);
+        QCOMPARE(installments.first().remainingBalance, 0.0);
     }
 };
 

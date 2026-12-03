@@ -43,6 +43,9 @@ private slots:
 
         QCOMPARE(PaymentReceiptTemplate::suggestedFileName(payment),
                  QStringLiteral("recibo_de_pago_91_3.pdf"));
+        QCOMPARE(PaymentReceiptTemplate::suggestedFileName(
+                     QStringLiteral("91"), QStringLiteral("3")),
+                 QStringLiteral("recibo_de_pago_91_3.pdf"));
 
         QString error;
         const QString html = PaymentReceiptTemplate::fillTemplate(payment, &error);

@@ -37,12 +37,25 @@ bool latePartialRemainingBalance(double balanceBeforePayment,
                                  double paidCapital, double lateFee,
                                  double *result, QString *error = nullptr);
 
+struct RecordedAdvanceCapital
+{
+    int paymentId = 0;
+    double capitalAllocation = 0.0;
+};
+
+// Descuenta una sola vez cada abono extraordinario ya registrado.
+bool latePartialBalanceIncludingAdvances(
+    double balanceBeforePayment, double paidCapital, double lateFee,
+    const QList<RecordedAdvanceCapital> &advances, double *result,
+    QString *error = nullptr);
+
 // Importes recalculados de una mensualidad futura. La fecha y la folio se conservan.
 struct RecalculatedInstallment
 {
     double expectedAmount = 0.0;
     double capitalAllocation = 0.0;
     double interestAllocation = 0.0;
+    double interestIvaAllocation = 0.0;
     double remainingBalance = 0.0;
 };
 

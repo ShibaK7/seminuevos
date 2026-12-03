@@ -18,7 +18,7 @@ class ExtraordinaryPaymentDialog final : public QDialog
 
 public:
     explicit ExtraordinaryPaymentDialog(
-        const application::CommercialPaymentDto &payment, int displayNumber,
+        const application::CommercialPaymentDto &payment, int paymentNumber,
         double outstandingBalance, QWidget *parent = nullptr);
 
     void showSaveError(const QString &message);
@@ -34,7 +34,6 @@ private:
     void submit();
 
     application::CommercialPaymentDto m_payment;
-    const int m_displayNumber;
     const double m_outstandingBalance;
     QDateEdit *m_paidDateEdit = nullptr;
     QDoubleSpinBox *m_receivedAmountEdit = nullptr;
