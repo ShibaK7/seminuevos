@@ -2,6 +2,7 @@
 #define APP_COMPOSITIONROOT_H
 
 #include "adapters/contract/pdfcontractgenerator.h"
+#include "adapters/contract/pdfexpensereceiptgenerator.h"
 #include "adapters/contract/pdfmaintenancereceiptgenerator.h"
 #include "adapters/persistence/connectionpool.h"
 #include "adapters/security/pbkdf2passwordhasher.h"
@@ -21,6 +22,7 @@ class SqlInventoryReader;
 class SqlCashLedger;
 class SqlCommercial;
 class SqlMaintenanceRepository;
+class SqlOperationalExpenseRepository;
 class SqlReferenceDataReader;
 class SqlCounterpartyDirectory;
 class SqlSaleRepository;
@@ -37,6 +39,7 @@ class CommercialService;
 class CounterpartyLookupService;
 class InventoryService;
 class MaintenanceService;
+class OperationalExpenseService;
 class SaleService;
 class SystemSettingsService;
 class UserAdministrationService;
@@ -94,6 +97,8 @@ private:
     std::unique_ptr<application::MaintenanceService> m_maintenance;
     std::unique_ptr<SqlCommercial> m_commercialReader;
     std::unique_ptr<application::CommercialService> m_commercial;
+    std::unique_ptr<SqlOperationalExpenseRepository> m_expenseRepository;
+    PdfExpenseReceiptGenerator m_expenseReceipts;
     // Configuraciones (US-07.1): los parámetros del negocio y las cuentas.
     std::unique_ptr<SqlSettingsRepository> m_settingsRepository;
     std::unique_ptr<application::SystemSettingsService> m_systemSettings;
@@ -102,6 +107,8 @@ private:
     // Los saldos de Caja Chica, Cantidad Banco y Caja Fuerte.
     std::unique_ptr<SqlCashLedger> m_cashLedger;
     std::unique_ptr<application::CashLedgerService> m_cashLedgerService;
+    // Después de m_cashLedger: lo usa, así que se destruye antes.
+    std::unique_ptr<application::OperationalExpenseService> m_expenses;
     std::unique_ptr<LoginWindow> m_login;
     presentation::LoginPresenter *m_loginPresenter = nullptr;
     QPointer<MainWindow> m_main;

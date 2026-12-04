@@ -5,6 +5,8 @@
 #include "presentation/inventory/inventoryview.h"
 #include "presentation/commercial/commercialmainview.h"
 #include "presentation/commercial/commercialpresenter.h"
+#include "presentation/finance/financepresenter.h"
+#include "presentation/finance/financeview.h"
 #include "presentation/commercial/saledetails/SaleDetails.h"
 #include "presentation/commercial/registration/saledetailsview.h"
 #include "presentation/inventory/record/vehiclerecordview.h"
@@ -64,15 +66,17 @@ MainWindow::MainWindow(QWidget *parent)
     // Vehículo" lo retoma (ver openVehicleWizard).
     connect(ui->inventoryItem, &QPushButton::clicked, this,
             [this] { ui->mainContentStack->setCurrentWidget(ui->inventoryPage); });
-    // Los otros tres módulos no existen todavía. Se avisa y se devuelve el
-    // resaltado a Inventario: con autoExclusive, un manejador vacío dejaría la
-    // barra lateral marcando un módulo en el que el usuario no está.
     connect(ui->commercialItem, &QPushButton::clicked, this, [this] {
         ui->commercialItem->setChecked(true);
         ui->mainContentStack->setCurrentWidget(ui->commercial_main_view);
     });
-    connect(ui->financeItem, &QPushButton::clicked, this,
-            [this] { showModulePending(QStringLiteral("Finanzas")); });
+    connect(ui->financeItem, &QPushButton::clicked, this, [this] {
+        ui->financeItem->setChecked(true);
+        ui->mainContentStack->setCurrentWidget(ui->financePage);
+    });
+    // Reportes no existe todavía. Se avisa y se devuelve el resaltado a
+    // Inventario: con autoExclusive, un manejador vacío dejaría la barra
+    // lateral marcando un módulo en el que el usuario no está.
     connect(ui->reportItem, &QPushButton::clicked, this,
             [this] { showModulePending(QStringLiteral("Reportes")); });
 
@@ -123,6 +127,11 @@ CommercialMainView &MainWindow::commercialView()
     return *ui->commercial_main_view;
 }
 
+FinanceView &MainWindow::financeView()
+{
+    return *ui->financePage;
+}
+
 void MainWindow::bindInventory(presentation::InventoryPresenter &presenter)
 {
     m_inventory = &presenter;
@@ -134,6 +143,15 @@ void MainWindow::bindCommercial(presentation::CommercialPresenter &presenter)
     ui->commercial_main_view->bind(presenter);
 }
 
+void MainWindow::bindFinance(presentation::FinancePresenter &presenter)
+{
+    ui->financePage->bind(presenter);
+    // Después del cambio de página (conectado en el constructor): la lectura
+    // corre fuera del hilo de la interfaz y repinta al llegar.
+    connect(ui->financeItem, &QPushButton::clicked, &presenter,
+            &presentation::FinancePresenter::reload);
+}
+
 void MainWindow::setSaleDetailsFactory(SaleDetailsFactory factory)
 {
     m_saleDetailsFactory = std::move(factory);
@@ -143,6 +161,11 @@ void MainWindow::setSession(const application::SessionDto &session)
 {
     ui->userRoleLabel->setText(domain::displayLabel(session.role));
     ui->userRoleLabel->setToolTip(session.displayName);
+}
+
+void MainWindow::setFinanceAvailable(bool available)
+{
+    ui->financeItem->setVisible(available);
 }
 
 // ---------------------------------------------------------------------------

@@ -75,9 +75,10 @@ ApplyOutcome applyMovements(QSqlDatabase &db, const QList<domain::CashMovement> 
         QSqlQuery insert(db);
         insert.prepare(QStringLiteral(
             "INSERT INTO cash_movements (account, amount, kind, concept, occurred_on, user_id, "
-            "                            transfer_id, vehicle_folio, sale_folio) "
+            "                            transfer_id, vehicle_folio, sale_folio, expense_folio, "
+            "                            maintenance_id) "
             "VALUES (:account, CAST(:amount AS NUMERIC) / 100, :kind, :concept, :date, :user, "
-            "        :transfer, :vehicle, :sale)"));
+            "        :transfer, :vehicle, :sale, :expense, :maintenance)"));
         insert.bindValue(QStringLiteral(":account"), account);
         insert.bindValue(QStringLiteral(":amount"), movement.hundredths());
         insert.bindValue(QStringLiteral(":kind"), domain::toDbString(movement.kind()));
@@ -88,6 +89,8 @@ ApplyOutcome applyMovements(QSqlDatabase &db, const QList<domain::CashMovement> 
         insert.bindValue(QStringLiteral(":transfer"), nullable(references.transferId));
         insert.bindValue(QStringLiteral(":vehicle"), nullable(references.vehicleFolio));
         insert.bindValue(QStringLiteral(":sale"), nullable(references.saleFolio));
+        insert.bindValue(QStringLiteral(":expense"), nullable(references.expenseFolio));
+        insert.bindValue(QStringLiteral(":maintenance"), nullable(references.maintenanceId));
         if (!insert.exec())
             return failed(insert.lastError().text());
     }
