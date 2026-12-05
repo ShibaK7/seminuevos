@@ -48,6 +48,8 @@ struct CommercialPaymentDto
     double remainingBalance = 0.0;
     bool waived = false;
     QString notes;
+    double lateFee = 0.0;
+    QString status;
 };
 
 struct CommercialSaleDetailsDto
@@ -75,6 +77,19 @@ struct CommercialSaleRegistrationDetailsDto
     SaleRegistrationDto registration;
     SaleVehicleOptionDto vehicle;
     SaleVendorOptionDto vendor;
+};
+
+struct SaleRefinancingDto
+{
+    int saleFolio = -1;
+    QDate refinancingDate;
+    double paymentsMade = 0.0;
+    double refinancingAmount = 0.0;
+    double interestRatePercent = 0.0;
+    int monthsTerm = 0;
+    double monthlyPayment = 0.0;
+    double finalCalculatedPrice = 0.0;
+    QList<SaleInstallmentDto> installments;
 };
 
 struct CommercialResultDto

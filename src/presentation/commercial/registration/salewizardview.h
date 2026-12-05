@@ -3,6 +3,8 @@
 
 #include <QWidget>
 
+#include "application/commercial/dto/commercialdtos.h"
+
 namespace application {
 struct CommercialSaleRegistrationDetailsDto;
 }
@@ -23,11 +25,15 @@ public:
 
     SaleDetailsView &detailsView();
     void showSavedSaleDetails(const application::CommercialSaleRegistrationDetailsDto &details);
+    void showRefinancingDetails(const application::CommercialSaleRegistrationDetailsDto &details);
     void setSaving(bool saving);
+    void setRefinancingSaving(bool saving);
+    void showRefinancingError(const QString &message);
     void showSaveResult(bool success, int saleFolio, const QString &message);
 
 signals:
     void saveSaleRequested();
+    void saveRefinancingRequested(const application::SaleRefinancingDto &refinancing);
     void returnToCommercial();
 
 private slots:
@@ -38,6 +44,7 @@ private:
     Ui::SaleWizardView *ui;
     SaleDetailsView *m_detailsView = nullptr;
     bool m_isSavedSaleView = false;
+    bool m_isRefinancingView = false;
 
     bool eventFilter(QObject *watched, QEvent *event) override;
     bool confirmDiscard();

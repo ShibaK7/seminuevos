@@ -236,6 +236,20 @@ void CompositionRoot::showMain(const application::SessionDto &session)
         connect(mainWindow, &QObject::destroyed, qApp, &QCoreApplication::quit);
         mainWindow->setSession(session);
 
+        connect(mainWindow, &MainWindow::saleRefinancingRequested, this,
+                [this, mainWindow, role = session.role](
+                    const application::SaleRefinancingDto &refinancing) {
+                    mainWindow->setSaleRefinancingSaving(true);
+                    const application::CommercialService *service = m_commercial.get();
+                    m_runner.run(mainWindow,
+                                 [service, refinancing, role] {
+                                     return service->refinanceSale(refinancing, role);
+                                 },
+                                 [mainWindow](const application::CommercialWriteResultDto &result) {
+                                     mainWindow->finishSaleRefinancing(result);
+                                 });
+                });
+
         auto &saleDetails = mainWindow->saleWizardView().detailsView();
         auto &saleWizard = mainWindow->saleWizardView();
         auto *salePresenter = new presentation::SaleDetailsPresenter(

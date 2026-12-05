@@ -77,6 +77,11 @@ public:
     // solo si el rol la puede ver; sin ella, el menú no muestra el módulo.
     // Con ella, la ventana la toma (pasa a ser su página) y muestra el menú.
     void setSettingsPage(SettingsView *page);
+    void setSaleRefinancingSaving(bool saving);
+    void finishSaleRefinancing(const application::CommercialWriteResultDto &result);
+
+signals:
+    void saleRefinancingRequested(const application::SaleRefinancingDto &refinancing);
 
 protected:
     // Cerrar la ventana también pregunta por los cambios sin guardar del
@@ -109,6 +114,7 @@ private:
     void openSaleWizard();
     void openSaleDetails(int folio);
     void openFullSaleDetails(int folio);
+    void openSaleRefinancing();
     void showFullSaleDetails(const application::CommercialSaleRegistrationDetailsDto &details);
     void closeFullSaleDetails();
     void closeSaleDetails();
@@ -138,6 +144,7 @@ private:
     QPointer<QWidget> m_fullSaleDetailsPage;
     QPointer<SaleDetailsView> m_fullSaleDetailsView;
     bool m_fullSaleDetailsReturnsToCommercial = false;
+    bool m_fullSaleDetailsIsRefinancing = false;
 
     // El presenter de la rejilla. Su dueño es esta ventana (es su hijo).
     QPointer<presentation::InventoryPresenter> m_inventory;

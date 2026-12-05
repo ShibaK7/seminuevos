@@ -19,6 +19,8 @@ public:
         int folio, QString *error) override;
     bool updatePaymentWaiver(int paymentFolio, bool waived, domain::UserRole role,
                              QString *error) override;
+    bool refinanceSale(const application::SaleRefinancingDto &refinancing,
+                       QString *error) override;
 
 private:
     ConnectionPool &m_pool;

@@ -53,6 +53,8 @@ enum PaymentColumn {
     PaymentRemainingBalance,
     PaymentWaived,
     PaymentNotes,
+    PaymentLateFee,
+    PaymentStatus,
 };
 
 enum RegistrationDetailsColumn {
@@ -145,7 +147,7 @@ SELECT s.folio,
        COALESCE(fin.final_calculated_price, s.total_amount) AS total_amount,
        COALESCE(fin.down_payment, 0) AS down_payment,
        COALESCE(fin.amount_to_finance, 0) AS amount_to_finance,
-       COALESCE(payments.paid_amount, 0) AS paid_amount,
+    COALESCE(payments.paid_amount, 0) AS paid_amount,
        COALESCE(payments.capital_paid, 0) AS capital_paid,
        COALESCE(payments.interest_paid, 0) AS interest_paid,
        COALESCE(fin.final_calculated_price, s.total_amount)
@@ -191,7 +193,9 @@ SELECT id,
        interest_allocation,
        remaining_balance,
        is_waived,
-       notes
+    notes,
+    late_fee,
+    status
   FROM sale_payments
  WHERE sale_folio = :folio
  ORDER BY installment_number, id
@@ -386,6 +390,8 @@ application::CommercialSaleDetailsDto SqlCommercial::saleDetails(int folio, QStr
                                 paymentsQuery.value(PaymentRemainingBalance).toDouble();
                             payment.waived = paymentsQuery.value(PaymentWaived).toBool();
                             payment.notes = paymentsQuery.value(PaymentNotes).toString();
+                            payment.lateFee = paymentsQuery.value(PaymentLateFee).toDouble();
+                            payment.status = paymentsQuery.value(PaymentStatus).toString();
                             sale.payments << payment;
                         }
                     }
@@ -549,7 +555,8 @@ application::CommercialSaleRegistrationDetailsDto SqlCommercial::saleRegistratio
                             QSqlQuery installmentsQuery(db);
                             if (!installmentsQuery.prepare(QStringLiteral(
                                     "SELECT installment_number, scheduled_date, expected_amount, "
-                                    "capital_allocation, interest_allocation, remaining_balance "
+                                    "capital_allocation, interest_allocation, remaining_balance, "
+                                    "paid_amount, late_fee, paid_date, status "
                                     "FROM sale_payments WHERE sale_folio = :folio "
                                     "ORDER BY scheduled_date, id"))) {
                                 failure = installmentsQuery.lastError().text();
@@ -571,6 +578,10 @@ application::CommercialSaleRegistrationDetailsDto SqlCommercial::saleRegistratio
                                             installmentsQuery.value(4).toDouble();
                                         installment.remainingBalance =
                                             installmentsQuery.value(5).toDouble();
+                                        installment.paidAmount = installmentsQuery.value(6).toDouble();
+                                        installment.lateFee = installmentsQuery.value(7).toDouble();
+                                        installment.paidDate = installmentsQuery.value(8).toDate();
+                                        installment.status = installmentsQuery.value(9).toString();
                                         financing.installments << installment;
                                     }
                                 }
@@ -636,4 +647,114 @@ bool SqlCommercial::updatePaymentWaiver(int paymentFolio, bool waived,
         error->clear();
     }
     return updated;
+}
+
+bool SqlCommercial::refinanceSale(const application::SaleRefinancingDto &refinancing,
+                                  QString *error)
+{
+    QString failure;
+    bool saved = false;
+    {
+        ConnectionPool::Handle handle = m_pool.acquire();
+        QSqlDatabase &db = handle.database();
+        if (!db.isOpen()) {
+            failure = db.lastError().text();
+        } else if (!db.transaction()) {
+            failure = db.lastError().text();
+        } else {
+            {
+                QSqlQuery lock(db);
+                lock.prepare(QStringLiteral(
+                    "SELECT status FROM sale_financing WHERE sale_folio = :sale_folio FOR UPDATE"));
+                lock.bindValue(QStringLiteral(":sale_folio"), refinancing.saleFolio);
+                if (!lock.exec())
+                    failure = lock.lastError().text();
+                else if (!lock.next())
+                    failure = QStringLiteral("No existe financiamiento para la venta %1.")
+                                  .arg(refinancing.saleFolio);
+                else if (lock.value(0).toString() == QStringLiteral("Liquidado"))
+                    failure = QStringLiteral("No se puede refinanciar una venta liquidada.");
+            }
+
+            if (failure.isEmpty()) {
+                QSqlQuery retire(db);
+                retire.prepare(QStringLiteral(
+                    "UPDATE sale_payments SET status = 'Refinanciado' "
+                    "WHERE sale_folio = :sale_folio "
+                    "AND status IN ('Pendiente', 'Parcial', 'Atrasado')"));
+                retire.bindValue(QStringLiteral(":sale_folio"), refinancing.saleFolio);
+                if (!retire.exec())
+                    failure = retire.lastError().text();
+            }
+
+            if (failure.isEmpty()) {
+                QSqlQuery updateFinancing(db);
+                updateFinancing.prepare(QStringLiteral(
+                    "UPDATE sale_financing SET amount_to_finance = :amount_to_finance, "
+                    "interest_rate = :interest_rate, months_term = :months_term, "
+                    "monthly_payment = :monthly_payment, "
+                    "final_calculated_price = :final_calculated_price, status = 'Al Corriente' "
+                    "WHERE sale_folio = :sale_folio"));
+                updateFinancing.bindValue(QStringLiteral(":amount_to_finance"),
+                                          refinancing.refinancingAmount);
+                updateFinancing.bindValue(QStringLiteral(":interest_rate"),
+                                          refinancing.interestRatePercent);
+                updateFinancing.bindValue(QStringLiteral(":months_term"), refinancing.monthsTerm);
+                updateFinancing.bindValue(QStringLiteral(":monthly_payment"),
+                                          refinancing.monthlyPayment);
+                updateFinancing.bindValue(QStringLiteral(":final_calculated_price"),
+                                          refinancing.finalCalculatedPrice);
+                updateFinancing.bindValue(QStringLiteral(":sale_folio"), refinancing.saleFolio);
+                if (!updateFinancing.exec())
+                    failure = updateFinancing.lastError().text();
+                else if (updateFinancing.numRowsAffected() != 1)
+                    failure = QStringLiteral("No se encontró el financiamiento que se va a actualizar.");
+            }
+
+            for (const application::SaleInstallmentDto &installment : refinancing.installments) {
+                if (!failure.isEmpty())
+                    break;
+                QSqlQuery insert(db);
+                insert.prepare(QStringLiteral(
+                    "INSERT INTO sale_payments (sale_folio, installment_number, scheduled_date, "
+                    "expected_amount, capital_allocation, interest_allocation, remaining_balance, "
+                    "status) VALUES (:sale_folio, NULL, :scheduled_date, :expected_amount, "
+                    ":capital_allocation, :interest_allocation, :remaining_balance, 'Pendiente')"));
+                insert.bindValue(QStringLiteral(":sale_folio"), refinancing.saleFolio);
+                insert.bindValue(QStringLiteral(":scheduled_date"), installment.dueDate);
+                insert.bindValue(QStringLiteral(":expected_amount"), installment.expectedAmount);
+                insert.bindValue(QStringLiteral(":capital_allocation"), installment.capitalAllocation);
+                insert.bindValue(QStringLiteral(":interest_allocation"), installment.interestAllocation);
+                insert.bindValue(QStringLiteral(":remaining_balance"), installment.remainingBalance);
+                if (!insert.exec())
+                    failure = insert.lastError().text();
+            }
+
+            if (failure.isEmpty()) {
+                QSqlQuery saleStatus(db);
+                saleStatus.prepare(QStringLiteral(
+                    "UPDATE sales SET status = 'Por Cobrar' WHERE folio = :sale_folio"));
+                saleStatus.bindValue(QStringLiteral(":sale_folio"), refinancing.saleFolio);
+                if (!saleStatus.exec())
+                    failure = saleStatus.lastError().text();
+            }
+
+            if (failure.isEmpty() && !db.commit())
+                failure = db.lastError().text();
+            if (!failure.isEmpty()) {
+                db.rollback();
+            } else {
+                saved = true;
+            }
+        }
+    }
+
+    if (!failure.isEmpty()) {
+        m_pool.discardThreadConnection();
+        if (error)
+            *error = failure;
+    } else if (error) {
+        error->clear();
+    }
+    return saved;
 }

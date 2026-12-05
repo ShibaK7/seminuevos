@@ -13,6 +13,7 @@ public:
 
     virtual bool updatePaymentWaiver(int paymentFolio, bool waived, domain::UserRole role,
                                     QString *error) = 0;
+    virtual bool refinanceSale(const SaleRefinancingDto &refinancing, QString *error) = 0;
 
 protected:
     CommercialPaymentWriter() = default;

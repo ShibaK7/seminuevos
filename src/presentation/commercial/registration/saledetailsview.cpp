@@ -1,5 +1,6 @@
 #include "saledetailsview.h"
 #include "adapters/contract/promissorynoteprinter.h"
+#include "application/commercial/services/refinancingcalculator.h"
 #include "domain/common/value_objects/enums.h"
 #include "presentation/common/forms/formsupport.h"
 #include "ui_saledetailsview.h"
@@ -59,13 +60,14 @@ SaleDetailsView::SaleDetailsView(QWidget *parent)
     setField(ui->downPaymentMethodCombo, QStringLiteral("downPaymentMethod"));
     formsupport::addFieldErrorLabels(this);
 
-    for (QFrame *card : {ui->saleDetailsCard, ui->guarantorCard, ui->costCard, ui->financingCard, ui->paymentsCard}) {
+    for (QFrame *card : {ui->saleDetailsCard, ui->guarantorCard, ui->costCard, ui->financingCard, ui->refinancingCard, ui->paymentsCard}) {
         card->setObjectName(QStringLiteral("cardPanel"));
         formsupport::applyFloatingShadow(card);
     }
 
     ui->guarantorCard->setVisible(false);
     ui->financingCard->setVisible(false);
+    ui->refinancingCard->setVisible(false);
     ui->paymentsCard->setVisible(false);
 
     for (QDoubleSpinBox *spin : {ui->subtotalSpin, ui->ivaSpin, ui->totalSpin, ui->maintenanceSpin,
@@ -84,6 +86,17 @@ SaleDetailsView::SaleDetailsView(QWidget *parent)
     ui->interestRateSpin->setDecimals(2);
     ui->interestRateSpin->setRange(0.0, 1000.0);
     ui->interestRateSpin->setValue(3.0);
+    for (QDoubleSpinBox *spin : {ui->paymentsMadeSpin, ui->debtSpin,
+                                 ui->refinancingAmountSpin, ui->refinancingTotalAmpuntSpin,
+                                 ui->refinancingInterestRateSpin}) {
+        spin->setDecimals(2);
+        spin->setMaximum(9999999999.99);
+        spin->setLocale(QLocale(QLocale::Spanish, QLocale::Mexico));
+    }
+    ui->paymentsMadeSpin->setReadOnly(true);
+    ui->debtSpin->setReadOnly(true);
+    ui->refinancingTotalAmpuntSpin->setReadOnly(true);
+    ui->refinancingCard->setVisible(false);
 
     auto *projectionModel = new QStandardItemModel(this);
     projectionModel->setHorizontalHeaderLabels({QStringLiteral("No."),
@@ -211,6 +224,12 @@ SaleDetailsView::SaleDetailsView(QWidget *parent)
             [this] { invalidatePaymentProjection(); });
     connect(ui->interestRateSpin, qOverload<double>(&QDoubleSpinBox::valueChanged), this,
             [this] { invalidatePaymentProjection(); });
+        connect(ui->refinancingAmountSpin, qOverload<double>(&QDoubleSpinBox::valueChanged), this,
+            [this] { invalidatePaymentProjection(); });
+        connect(ui->refinancingInterestRateSpin, qOverload<double>(&QDoubleSpinBox::valueChanged), this,
+            [this] { invalidatePaymentProjection(); });
+        connect(ui->refinancingMonthsSpin, qOverload<int>(&QSpinBox::valueChanged), this,
+            [this] { invalidatePaymentProjection(); });
     connect(ui->dateEdit, &QDateEdit::dateChanged, this,
             [this] { invalidatePaymentProjection(); });
 
@@ -320,18 +339,26 @@ void SaleDetailsView::initializeFinancingDefaults()
 
 void SaleDetailsView::invalidatePaymentProjection()
 {
-    ui->finalPriceSpin->setValue(0.0);
+    if (!m_refinancingMode)
+        ui->finalPriceSpin->setValue(0.0);
+    ui->refinancingTotalAmpuntSpin->setValue(0.0);
     ui->printButton->setEnabled(false);
     if (ui->paymentsTable->model())
         ui->paymentsTable->model()->removeRows(0, ui->paymentsTable->model()->rowCount());
     m_projectionInstallments.clear();
+    if (m_refinancingMode)
+        emit refinancingProjectionReady(false);
 }
 
 void SaleDetailsView::calculatePaymentProjection()
 {
-    const int months = ui->monthsSpin->value();
-    const double principal = ui->financingSpin->value();
-    const double monthlyRate = ui->interestRateSpin->value() / 100.0;
+    const int months = m_refinancingMode ? ui->refinancingMonthsSpin->value()
+                                         : ui->monthsSpin->value();
+    const double principal = m_refinancingMode ? ui->refinancingAmountSpin->value()
+                                               : ui->financingSpin->value();
+    const double ratePercent = m_refinancingMode ? ui->refinancingInterestRateSpin->value()
+                                                 : ui->interestRateSpin->value();
+    const double monthlyRate = ratePercent / 100.0;
     auto *model = qobject_cast<QStandardItemModel *>(ui->paymentsTable->model());
     model->removeRows(0, model->rowCount());
     const bool includeInterestIva = m_selectedVehicle.acquisitionType
@@ -352,17 +379,21 @@ void SaleDetailsView::calculatePaymentProjection()
     m_projectionInstallments.clear();
 
     if (months <= 0 || principal <= 0.0) {
-        ui->finalPriceSpin->setValue(0.0);
+        if (!m_refinancingMode)
+            ui->finalPriceSpin->setValue(0.0);
         ui->printButton->setEnabled(false);
         ui->calculateProjectionButton->setToolTip(
             QStringLiteral("Captura un monto financiado y un plazo mayor que cero."));
+        if (m_refinancingMode)
+            emit refinancingProjectionReady(false);
         return;
     }
 
     ui->calculateProjectionButton->setToolTip(QString());
     double balance = principal;
     double installmentTotal = 0.0;
-    const QDate firstDueDate = ui->dateEdit->date().addMonths(1);
+    const QDate firstDueDate = (m_refinancingMode ? QDate::currentDate() : ui->dateEdit->date())
+                                   .addMonths(1);
     const QLocale locale(QLocale::Spanish, QLocale::Mexico);
 
     for (int month = 1; month <= months; ++month) {
@@ -411,7 +442,12 @@ void SaleDetailsView::calculatePaymentProjection()
         m_projectionInstallments << installment;
     }
 
-    ui->finalPriceSpin->setValue(ui->depositSpin->value() + installmentTotal);
+    if (m_refinancingMode) {
+        ui->refinancingTotalAmpuntSpin->setValue(installmentTotal);
+        emit refinancingProjectionReady(!m_projectionInstallments.isEmpty());
+    } else {
+        ui->finalPriceSpin->setValue(ui->depositSpin->value() + installmentTotal);
+    }
     ui->printButton->setEnabled(!m_projectionInstallments.isEmpty());
 }
 
@@ -677,6 +713,8 @@ void SaleDetailsView::resetForm()
 void SaleDetailsView::showSavedSale(
     const application::CommercialSaleRegistrationDetailsDto &details)
 {
+    m_savedSaleDetails = details;
+    m_refinancingMode = false;
     const application::SaleRegistrationDto &sale = details.registration;
     const application::SaleBuyerDto &buyer = sale.buyer;
     const QSignalBlocker paymentTypeBlocker(ui->paymentTypeCombo);
@@ -847,6 +885,63 @@ void SaleDetailsView::showSavedSale(
     ui->calculateProjectionButton->hide();
     ui->printButton->hide();
     ui->paymentsTable->setEditTriggers(QAbstractItemView::NoEditTriggers);
+}
+
+void SaleDetailsView::beginRefinancingMode()
+{
+    if (!m_savedSaleDetails.registration.financing)
+        return;
+
+    m_refinancingMode = true;
+    const application::SaleFinancingDto &financing =
+        *m_savedSaleDetails.registration.financing;
+    const application::RefinancingBalanceDto balance =
+        application::calculateRefinancingBalance(financing, QDate::currentDate());
+
+    ui->costCard->setVisible(false);
+    ui->financingCard->setVisible(true);
+    ui->refinancingCard->setVisible(true);
+    ui->paymentsCard->setVisible(true);
+    ui->paymentsMadeSpin->setValue(balance.paymentsMade);
+    ui->debtSpin->setValue(balance.totalDebt);
+    ui->refinancingAmountSpin->setReadOnly(false);
+    ui->refinancingAmountSpin->setValue(balance.totalDebt);
+    ui->refinancingAmountSpin->setMaximum(9999999999.99);
+    ui->refinancingInterestRateSpin->setReadOnly(false);
+    ui->refinancingInterestRateSpin->setRange(0.0, 1000.0);
+    ui->refinancingInterestRateSpin->setDecimals(2);
+    ui->refinancingInterestRateSpin->setValue(3.0);
+    ui->refinancingMonthsSpin->setReadOnly(false);
+    ui->refinancingMonthsSpin->setRange(1, 600);
+    ui->refinancingMonthsSpin->setValue(qMax(1, financing.monthsTerm));
+    ui->refinancingTotalAmpuntSpin->setReadOnly(true);
+    ui->refinancingTotalAmpuntSpin->setValue(0.0);
+    ui->calculateProjectionButton->show();
+    ui->calculateProjectionButton->setEnabled(true);
+    ui->printButton->show();
+    ui->printButton->setEnabled(false);
+    ui->paymentsTable->model()->removeRows(0, ui->paymentsTable->model()->rowCount());
+    m_projectionInstallments.clear();
+    ui->refinancingTotalAmpuntSpin->setValue(0.0);
+    emit refinancingProjectionReady(false);
+}
+
+application::SaleRefinancingDto SaleDetailsView::refinancingForm() const
+{
+    application::SaleRefinancingDto refinancing;
+    refinancing.saleFolio = m_savedSaleDetails.folio;
+    refinancing.refinancingDate = QDate::currentDate();
+    refinancing.paymentsMade = ui->paymentsMadeSpin->value();
+    refinancing.refinancingAmount = ui->refinancingAmountSpin->value();
+    refinancing.interestRatePercent = ui->refinancingInterestRateSpin->value();
+    refinancing.monthsTerm = ui->refinancingMonthsSpin->value();
+    refinancing.monthlyPayment = m_projectionInstallments.isEmpty()
+                                     ? 0.0
+                                     : m_projectionInstallments.first().expectedAmount;
+    refinancing.installments = m_projectionInstallments;
+    refinancing.finalCalculatedPrice = refinancing.paymentsMade
+                                       + ui->refinancingTotalAmpuntSpin->value();
+    return refinancing;
 }
 
 void SaleDetailsView::selectVendor(const QString &displayText)

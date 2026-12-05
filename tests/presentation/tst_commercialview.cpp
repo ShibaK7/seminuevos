@@ -53,6 +53,7 @@ public:
     int waiverUpdates = 0;
     int lastPaymentFolio = -1;
     bool lastWaiverValue = false;
+    application::SaleRefinancingDto lastRefinancing;
 
     QList<application::CommercialSaleDto> search(
         const application::CommercialFilterDto &filter, QString *) override
@@ -95,6 +96,14 @@ public:
         ++waiverUpdates;
         lastPaymentFolio = paymentFolio;
         lastWaiverValue = waived;
+        return true;
+    }
+
+    bool refinanceSale(const application::SaleRefinancingDto &request, QString *error) override
+    {
+        lastRefinancing = request;
+        if (error)
+            error->clear();
         return true;
     }
 };
@@ -511,14 +520,14 @@ private slots:
         presenter.load();
         auto *adminTable = administrator.findChild<QTableWidget *>(QStringLiteral("paymentsTable"));
         QVERIFY(adminTable);
-        QCOMPARE(adminTable->columnCount(), 10);
+        QCOMPARE(adminTable->columnCount(), 11);
         QVERIFY(!adminTable->isColumnHidden(9));
         const QStringList paymentHeaders = {
             QStringLiteral("Folio"), QStringLiteral("No"), QStringLiteral("Forma de pago"),
             QStringLiteral("Fecha programada"), QStringLiteral("Fecha de pago"),
             QStringLiteral("Monto"), QStringLiteral("Abono al capital"),
             QStringLiteral("Pago de intereses"), QStringLiteral("Saldo"),
-            QStringLiteral("Condonado")
+            QStringLiteral("Condonado"), QStringLiteral("Estado")
         };
         for (int column = 0; column < paymentHeaders.size(); ++column)
             QCOMPARE(adminTable->horizontalHeaderItem(column)->text(), paymentHeaders.at(column));
@@ -591,7 +600,7 @@ private slots:
         auto *sellerTable = seller.findChild<QTableWidget *>(QStringLiteral("paymentsTable"));
         QVERIFY(sellerTable);
         QVERIFY(sellerTable->isColumnHidden(9));
-        QCOMPARE(sellerTable->columnCount(), 10);
+        QCOMPARE(sellerTable->columnCount(), 11);
         QVERIFY(seller.findChild<QPushButton *>(
                     QStringLiteral("updateFinancingButton"))->isHidden());
     }
@@ -609,6 +618,110 @@ private slots:
         QCOMPARE(reader.waiverUpdates, 1);
         QCOMPARE(reader.lastPaymentFolio, 7);
         QVERIFY(reader.lastWaiverValue);
+    }
+
+    void commercialServiceRestrictsRefinancingToAdministrator()
+    {
+        FakeCommercialReader reader;
+        application::CommercialService service(reader, reader);
+        application::SaleRefinancingDto refinancing;
+        refinancing.saleFolio = 42;
+        refinancing.refinancingDate = QDate(2026, 11, 23);
+        refinancing.paymentsMade = 77000.0;
+        refinancing.refinancingAmount = 89450.0;
+        refinancing.interestRatePercent = 3.0;
+        refinancing.monthsTerm = 1;
+        refinancing.monthlyPayment = 92134.0;
+        refinancing.finalCalculatedPrice = 169134.0;
+        application::SaleInstallmentDto installment;
+        installment.number = 1;
+        installment.dueDate = QDate(2026, 12, 23);
+        installment.expectedAmount = 92134.0;
+        installment.capitalAllocation = 89450.0;
+        installment.interestAllocation = 2683.5;
+        installment.remainingBalance = 0.0;
+        refinancing.installments << installment;
+
+        const auto denied = service.refinanceSale(refinancing, domain::UserRole::SalesAgent);
+        QVERIFY(!denied.ok);
+
+        const auto allowed = service.refinanceSale(refinancing, domain::UserRole::Admin);
+        QVERIFY(allowed.ok);
+        QCOMPARE(reader.lastRefinancing.saleFolio, 42);
+        QCOMPARE(reader.lastRefinancing.installments.size(), 1);
+    }
+
+    void refinancingModeCalculatesDebtAndClearsOldProjection()
+    {
+        application::CommercialSaleRegistrationDetailsDto sale;
+        sale.folio = 88;
+        sale.registration.saleDate = QDate(2026, 1, 1);
+        sale.registration.paymentType = domain::PaymentType::Credito;
+        sale.registration.buyer.fullName = QStringLiteral("Compradora");
+        sale.registration.buyer.nationalId = QStringLiteral("BUYER-88");
+        sale.registration.buyer.streetAddress = QStringLiteral("Calle 1");
+        sale.vehicle.folio = 15;
+        sale.vehicle.brandName = QStringLiteral("Marca");
+        sale.vehicle.model = QStringLiteral("Modelo");
+        sale.vehicle.yearModel = 2024;
+
+        application::SaleFinancingDto financing;
+        financing.downPayment = 25000.0;
+        financing.amountToFinance = 120000.0;
+        financing.monthsTerm = 12;
+        financing.finalPrice = 175000.0;
+        for (int month = 1; month <= 12; ++month) {
+            application::SaleInstallmentDto installment;
+            installment.number = month;
+            installment.dueDate = QDate::currentDate().addDays((month - 7) * 30);
+            installment.expectedAmount = 13000.0;
+            installment.interestAllocation = 3000.0;
+            installment.remainingBalance = month <= 4 ? 120000.0 - month * 10000.0
+                                                       : 80000.0 - (month - 4) * 10000.0;
+            if (month <= 4) {
+                installment.status = QStringLiteral("Pagado");
+                installment.paidAmount = 13000.0;
+                installment.paidDate = installment.dueDate;
+            } else {
+                installment.status = QStringLiteral("Pendiente");
+            }
+            financing.installments << installment;
+        }
+        sale.registration.financing = financing;
+
+        SaleDetailsView form;
+        form.showSavedSale(sale);
+        auto *table = form.findChild<QTableView *>(QStringLiteral("paymentsTable"));
+        QVERIFY(table);
+        QCOMPARE(table->model()->rowCount(), 12);
+
+        form.beginRefinancingMode();
+        QCOMPARE(table->model()->rowCount(), 0);
+        QCOMPARE(form.findChild<QDoubleSpinBox *>(QStringLiteral("finalPriceSpin"))->value(),
+             175000.0);
+        QCOMPARE(form.findChild<QDoubleSpinBox *>(QStringLiteral("paymentsMadeSpin"))->value(),
+                 77000.0);
+        QCOMPARE(form.findChild<QDoubleSpinBox *>(QStringLiteral("debtSpin"))->value(),
+                 89450.0);
+        QCOMPARE(form.findChild<QDoubleSpinBox *>(QStringLiteral("refinancingAmountSpin"))->value(),
+                 89450.0);
+        QCOMPARE(form.findChild<QDoubleSpinBox *>(QStringLiteral("refinancingInterestRateSpin"))->value(),
+                 3.0);
+        QCOMPARE(form.findChild<QDoubleSpinBox *>(
+                 QStringLiteral("refinancingTotalAmpuntSpin"))->value(), 0.0);
+
+        form.findChild<QSpinBox *>(QStringLiteral("refinancingMonthsSpin"))->setValue(2);
+        form.findChild<QPushButton *>(QStringLiteral("calculateProjectionButton"))->click();
+        QCOMPARE(table->model()->rowCount(), 2);
+        QVERIFY(form.findChild<QDoubleSpinBox *>(
+                QStringLiteral("refinancingTotalAmpuntSpin"))->value() > 0.0);
+        QCOMPARE(form.findChild<QDoubleSpinBox *>(QStringLiteral("finalPriceSpin"))->value(),
+             175000.0);
+        const application::SaleRefinancingDto request = form.refinancingForm();
+        QCOMPARE(request.saleFolio, 88);
+        QCOMPARE(request.installments.size(), 2);
+        QCOMPARE(request.refinancingAmount, 89450.0);
+        QCOMPARE(request.paymentsMade, 77000.0);
     }
 
     void completeDetailsButtonShowsSavedSaleReadOnly()

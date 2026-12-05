@@ -14,6 +14,7 @@
 
 #include <QCloseEvent>
 #include <QPushButton>
+#include <QMessageBox>
 #include <QStatusBar>
 
 MainWindow::MainWindow(QWidget *parent)
@@ -94,6 +95,12 @@ void MainWindow::setSettingsPage(SettingsView *page)
         // Otro administrador pudo cambiar algo mientras tanto.
         m_settingsPage->refresh();
     });
+}
+
+void MainWindow::setSaleRefinancingSaving(bool saving)
+{
+    if (auto *page = qobject_cast<SaleWizardView *>(m_fullSaleDetailsPage.data()))
+        page->setRefinancingSaving(saving);
 }
 
 MainWindow::~MainWindow()
@@ -224,6 +231,8 @@ void MainWindow::openSaleDetails(int folio)
         if (details == m_saleDetails)
             closeSaleDetails();
     });
+    connect(details, &SaleDetails::refinancingRequested,
+            this, &MainWindow::openSaleRefinancing, Qt::QueuedConnection);
     connect(details, &SaleDetails::fullSaleDetailsLoaded, this,
             [this, details](const application::CommercialSaleRegistrationDetailsDto &sale) {
                 if (details == m_saleDetails)
@@ -239,8 +248,18 @@ void MainWindow::openFullSaleDetails(int folio)
     openSaleDetails(folio);
     if (m_saleDetails) {
         m_fullSaleDetailsReturnsToCommercial = true;
+        m_fullSaleDetailsIsRefinancing = false;
         m_saleDetails->requestFullDetails();
     }
+}
+
+void MainWindow::openSaleRefinancing()
+{
+    if (!m_saleDetails)
+        return;
+    m_fullSaleDetailsReturnsToCommercial = false;
+    m_fullSaleDetailsIsRefinancing = true;
+    m_saleDetails->requestFullDetails();
 }
 
 void MainWindow::showFullSaleDetails(
@@ -250,13 +269,19 @@ void MainWindow::showFullSaleDetails(
 
     auto *page = new SaleWizardView(ui->mainContentStack);
     page->setObjectName(QStringLiteral("fullSaleDetailsPage"));
-    page->showSavedSaleDetails(details);
+    if (m_fullSaleDetailsIsRefinancing)
+        page->showRefinancingDetails(details);
+    else
+        page->showSavedSaleDetails(details);
     SaleDetailsView *detailsView = &page->detailsView();
     detailsView->setObjectName(QStringLiteral("fullSaleDetailsView"));
     connect(page, &SaleWizardView::returnToCommercial, this, [this] {
-        m_fullSaleDetailsReturnsToCommercial = true;
+        if (!m_fullSaleDetailsIsRefinancing)
+            m_fullSaleDetailsReturnsToCommercial = true;
         closeFullSaleDetails();
     });
+    connect(page, &SaleWizardView::saveRefinancingRequested, this,
+            &MainWindow::saleRefinancingRequested);
 
     ui->mainContentStack->addWidget(page);
     ui->mainContentStack->setCurrentWidget(page);
@@ -282,12 +307,32 @@ void MainWindow::closeFullSaleDetails()
     m_fullSaleDetailsPage = nullptr;
     m_fullSaleDetailsView = nullptr;
     m_fullSaleDetailsReturnsToCommercial = false;
+    m_fullSaleDetailsIsRefinancing = false;
 
     if (returnToCommercial && m_saleDetails) {
         ui->mainContentStack->removeWidget(m_saleDetails);
         m_saleDetails->deleteLater();
         m_saleDetails = nullptr;
     }
+}
+
+void MainWindow::finishSaleRefinancing(const application::CommercialWriteResultDto &result)
+{
+    if (!result.ok) {
+        setSaleRefinancingSaving(false);
+        if (m_fullSaleDetailsPage) {
+            auto *page = qobject_cast<SaleWizardView *>(m_fullSaleDetailsPage.data());
+            if (page)
+                page->showRefinancingError(result.errorMessage);
+        }
+        return;
+    }
+
+    closeFullSaleDetails();
+    if (m_saleDetails)
+        m_saleDetails->reload();
+    QMessageBox::information(this, QStringLiteral("Refinanciamiento"),
+                             QStringLiteral("El refinanciamiento se guardó correctamente."));
 }
 
 void MainWindow::closeSaleDetails()

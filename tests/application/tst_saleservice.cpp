@@ -1,4 +1,5 @@
 #include "application/commercial/sales/services/saleservice.h"
+#include "application/commercial/services/refinancingcalculator.h"
 #include "application/inventory/registration/ports/referencedatareader.h"
 
 #include <QtTest>
@@ -526,6 +527,40 @@ private slots:
 
         QVERIFY(!result.isValid());
         QVERIFY(result.fields().contains(QStringLiteral("guarantor.nationalId")));
+    }
+
+    void refinancingBalanceAddsOverdueInterestAndFivePercentLateInterest()
+    {
+        application::SaleFinancingDto financing;
+        financing.downPayment = 25000.0;
+        financing.amountToFinance = 120000.0;
+
+        for (int month = 1; month <= 8; ++month) {
+            application::SaleInstallmentDto installment;
+            installment.number = month;
+            installment.dueDate = QDate(2026, 4, 23).addMonths(month - 1);
+            installment.expectedAmount = 13000.0;
+            installment.interestAllocation = 3000.0;
+            installment.remainingBalance = month <= 4 ? 120000.0 - month * 10000.0
+                                                       : 80000.0 - (month - 4) * 10000.0;
+            if (month <= 4) {
+                installment.status = QStringLiteral("Pagado");
+                installment.paidAmount = 13000.0;
+                installment.paidDate = installment.dueDate;
+            } else {
+                installment.status = QStringLiteral("Pendiente");
+            }
+            financing.installments << installment;
+        }
+
+        const application::RefinancingBalanceDto balance =
+            application::calculateRefinancingBalance(financing, QDate(2026, 11, 15));
+
+        QCOMPARE(balance.paymentsMade, 77000.0);
+        QCOMPARE(balance.principalOutstanding, 80000.0);
+        QCOMPARE(balance.unpaidOrdinaryInterest, 9000.0);
+        QCOMPARE(balance.lateInterest, 450.0);
+        QCOMPARE(balance.totalDebt, 89450.0);
     }
 
     void creditRequiresGuarantorAndFinancingData()

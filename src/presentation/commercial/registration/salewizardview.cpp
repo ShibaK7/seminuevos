@@ -22,7 +22,12 @@ SaleWizardView::SaleWizardView(QWidget *parent) :
 
     ui->goBackButton->setVisible(true);
     ui->printContractButton->setVisible(false);
-    connect(ui->saveButton, &QPushButton::clicked, this, &SaleWizardView::saveSaleRequested);
+    connect(ui->saveButton, &QPushButton::clicked, this, [this] {
+        if (m_isRefinancingView)
+            emit saveRefinancingRequested(m_detailsView->refinancingForm());
+        else if (!m_isSavedSaleView)
+            emit saveSaleRequested();
+    });
     connect(ui->cancelButton, &QPushButton::clicked, this, &SaleWizardView::onCancelClicked);
     connect(ui->goBackButton, &QPushButton::clicked, this, &SaleWizardView::returnToCommercial);
     connect(ui->printContractButton, &QPushButton::clicked, this, &SaleWizardView::printContract);
@@ -118,10 +123,38 @@ void SaleWizardView::showSavedSaleDetails(
     ui->printContractButton->setEnabled(true);
 }
 
+void SaleWizardView::showRefinancingDetails(
+    const application::CommercialSaleRegistrationDetailsDto &details)
+{
+    showSavedSaleDetails(details);
+    m_isRefinancingView = true;
+        connect(m_detailsView, &SaleDetailsView::refinancingProjectionReady,
+            ui->saveButton, &QPushButton::setEnabled);
+    m_detailsView->beginRefinancingMode();
+    ui->titleLabel->setText(QStringLiteral("Refinanciamiento de venta"));
+    ui->saveButton->setText(QStringLiteral("Guardar refinanciamiento"));
+    ui->saveButton->setVisible(true);
+    ui->saveButton->setEnabled(false);
+    ui->printContractButton->setVisible(false);
+}
+
 void SaleWizardView::setSaving(bool saving)
 {
     ui->saveButton->setEnabled(!saving);
     ui->saveButton->setText(saving ? QStringLiteral("Guardando…") : QStringLiteral("Guardar"));
+}
+
+void SaleWizardView::setRefinancingSaving(bool saving)
+{
+    ui->saveButton->setEnabled(!saving);
+    ui->saveButton->setText(saving ? QStringLiteral("Guardando…")
+                                   : QStringLiteral("Guardar refinanciamiento"));
+}
+
+void SaleWizardView::showRefinancingError(const QString &message)
+{
+    QMessageBox::warning(this, QStringLiteral("Refinanciamiento"), message);
+    ui->saveButton->setEnabled(!m_detailsView->refinancingForm().installments.isEmpty());
 }
 
 void SaleWizardView::showSaveResult(bool success, int saleFolio, const QString &message)

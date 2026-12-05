@@ -27,6 +27,7 @@ public:
 
     void bind(presentation::CommercialSaleDetailsPresenter &presenter);
     void requestFullDetails();
+    void reload();
     void showSaleDetails(const application::CommercialSaleDetailsDto &details) override;
     void showFullSaleDetails(
         const application::CommercialSaleRegistrationDetailsDto &details) override;
@@ -38,6 +39,7 @@ signals:
     void fullDetailsRequested();
     void fullSaleDetailsLoaded(
         const application::CommercialSaleRegistrationDetailsDto &details);
+    void refinancingRequested();
 
 private:
     void onFullDetailsRequested();

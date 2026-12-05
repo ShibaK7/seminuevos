@@ -38,6 +38,8 @@ public:
     void setCurrentUser(const application::SessionDto &session);
     void resetForm();
     void showSavedSale(const application::CommercialSaleRegistrationDetailsDto &details);
+    void beginRefinancingMode();
+    application::SaleRefinancingDto refinancingForm() const;
     int selectedVehicleFolio() const;
     application::SaleVehicleOptionDto selectedVehicle() const;
     application::SaleRegistrationDto registrationForm() const;
@@ -45,6 +47,7 @@ public:
     bool shouldUpdateCounterparty(bool guarantor) const;
 
 signals:
+    void refinancingProjectionReady(bool ready);
     void counterpartySearchRequested(const QString &query, bool guarantor);
     void counterpartySelected(int counterpartyId, bool guarantor);
     void vehicleSearchRequested(const QString &query);
@@ -79,11 +82,13 @@ private:
     QList<application::SaleVehicleOptionDto> m_vehicleMatches;
     QList<application::SaleVendorOptionDto> m_vendorMatches;
     QList<application::SaleInstallmentDto> m_projectionInstallments;
+    application::CommercialSaleRegistrationDetailsDto m_savedSaleDetails;
     int m_buyerCounterpartyId = -1;
     int m_guarantorCounterpartyId = -1;
     int m_vehicleFolio = -1;
     application::SaleVehicleOptionDto m_selectedVehicle;
     bool m_financingInitialized = false;
+    bool m_refinancingMode = false;
     int m_vendorId = -1;
     bool m_vendorDropdownRequested = false;
     application::SessionDto m_currentUser;

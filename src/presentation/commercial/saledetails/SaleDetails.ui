@@ -443,7 +443,7 @@
          <bool>true</bool>
         </property>
         <property name="columnCount">
-         <number>10</number>
+         <number>11</number>
         </property>
         <property name="supportedDragActions">
          <set>Qt::DropAction::CopyAction</set>
@@ -460,6 +460,7 @@
         <attribute name="verticalHeaderStretchLastSection">
          <bool>false</bool>
         </attribute>
+        <column/>
         <column/>
         <column/>
         <column/>

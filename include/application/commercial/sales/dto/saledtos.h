@@ -58,6 +58,10 @@ struct SaleInstallmentDto
     double capitalAllocation = 0.0;
     double interestAllocation = 0.0;
     double remainingBalance = 0.0;
+    double paidAmount = 0.0;
+    double lateFee = 0.0;
+    QDate paidDate;
+    QString status;
 };
 
 // Values are explicit snapshots from the sale form or a later financing

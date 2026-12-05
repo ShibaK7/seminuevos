@@ -37,6 +37,7 @@ enum PaymentColumn {
     ColInterest,
     ColBalance,
     ColWaived,
+    ColStatus,
 };
 
 } // namespace
@@ -57,13 +58,13 @@ SaleDetails::SaleDetails(domain::UserRole role, QWidget *parent)
     // El rol de la sesión es la fuente de autorización; ocultar la columna no
     // basta, así que también se bloquean sus controles para usuarios sin permiso.
     ui->updateFinancingButton->setVisible(isAdministrator);
-    ui->paymentsTable->setColumnCount(10);
+    ui->paymentsTable->setColumnCount(11);
     ui->paymentsTable->setHorizontalHeaderLabels({
         QStringLiteral("Folio"), QStringLiteral("No"), QStringLiteral("Forma de pago"),
         QStringLiteral("Fecha programada"), QStringLiteral("Fecha de pago"),
         QStringLiteral("Monto"), QStringLiteral("Abono al capital"),
         QStringLiteral("Pago de intereses"), QStringLiteral("Saldo"),
-        QStringLiteral("Condonado")
+        QStringLiteral("Condonado"), QStringLiteral("Estado")
     });
     /*QPalette palete = ui->paymentsTable->palette();
     palete.setColor(QPalette::Base, QColor("#f9f9f9"));          // Fila normal
@@ -85,6 +86,7 @@ SaleDetails::SaleDetails(domain::UserRole role, QWidget *parent)
     header->setSectionResizeMode(0, QHeaderView::ResizeToContents); // Folio
     header->setSectionResizeMode(1, QHeaderView::ResizeToContents); // No
     header->setSectionResizeMode(ColWaived, QHeaderView::ResizeToContents);
+    header->setSectionResizeMode(ColStatus, QHeaderView::ResizeToContents);
 
     // Las demás se estiran para ocupar el espacio libre
     for (int col = 2; col < ColWaived; ++col)
@@ -125,6 +127,12 @@ void SaleDetails::requestFullDetails()
     emit fullDetailsRequested();
 }
 
+void SaleDetails::reload()
+{
+    if (m_presenter)
+        m_presenter->load();
+}
+
 void SaleDetails::showSaleDetails(const application::CommercialSaleDetailsDto &details)
 {
     ui->saleFolioValue->setText(QString::number(details.folio));
@@ -144,6 +152,9 @@ void SaleDetails::showSaleDetails(const application::CommercialSaleDetailsDto &d
         QStringLiteral("Pagos efectuados (%1/%2)")
             .arg(details.paidInstallments)
             .arg(details.expectedInstallments));
+    ui->updateFinancingButton->setVisible(
+        m_role == domain::UserRole::Admin && details.expectedInstallments > 0
+        && details.balanceDue > 0.0);
 
     ui->paymentsTable->setRowCount(details.payments.size());
     const bool isAdministrator = m_role == domain::UserRole::Admin;
@@ -161,6 +172,8 @@ void SaleDetails::showSaleDetails(const application::CommercialSaleDetailsDto &d
         setText(ColCapital, money(payment.capitalAllocation));
         setText(ColInterest, money(payment.interestAllocation));
         setText(ColBalance, money(payment.remainingBalance));
+        setText(ColStatus, payment.status);
+        setText(ColStatus, payment.status);
 
         auto *waivedContainer = new QWidget(ui->paymentsTable);
         auto *waivedLayout = new QHBoxLayout(waivedContainer);
@@ -204,9 +217,7 @@ void SaleDetails::onFullDetailsRequested()
 
 void SaleDetails::onUpdateFinancingRequested()
 {
-    // TODO: implementar actualización de financiamiento.
-    QMessageBox::information(this, QStringLiteral("Financiamiento"),
-                             QStringLiteral("Funcionalidad pendiente."));
+    emit refinancingRequested();
 }
 
 void SaleDetails::onAddPaymentRequested()

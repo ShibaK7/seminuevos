@@ -279,7 +279,7 @@ CREATE TABLE sale_payments (
     remaining_balance NUMERIC(12, 2) NOT NULL,
     late_fee NUMERIC(12, 2) DEFAULT 0.00,
     status VARCHAR(20) DEFAULT 'Pendiente' CHECK (
-        status IN ('Pendiente', 'Pagado', 'Parcial', 'Atrasado')
+        status IN ('Pendiente', 'Pagado', 'Parcial', 'Atrasado', 'Refinanciado')
     ),
     is_waived BOOLEAN DEFAULT FALSE,
     payment_method VARCHAR(30),
