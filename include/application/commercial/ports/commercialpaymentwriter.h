@@ -13,6 +13,14 @@ public:
 
     virtual bool updatePaymentWaiver(int paymentFolio, bool waived, domain::UserRole role,
                                     QString *error) = 0;
+    virtual bool updatePaymentStatusesForSchedule(int saleFolio, const QDate &currentDate,
+                                                   QString *error) = 0;
+    virtual bool recordPayment(const CommercialPaymentDto &payment, domain::UserRole role,
+                               int *saleFolio, int *installmentNumber,
+                               QString *error) = 0;
+    virtual bool recordExtraordinaryPayment(
+        const CommercialExtraordinaryPaymentDto &payment, int *saleFolio,
+        int *installmentNumber, QString *error) = 0;
 
 protected:
     CommercialPaymentWriter() = default;

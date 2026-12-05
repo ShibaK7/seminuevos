@@ -14,6 +14,8 @@
 #include "adapters/persistence/inventory/sqlvehiclerepository.h"
 #include "adapters/persistence/schemaupgrade.h"
 #include "adapters/storage/localfilestorage.h"
+#include "adapters/contract/paymentnotetemplate.h"
+#include "adapters/contract/paymentreceipttemplate.h"
 #include "application/auth/services/authenticationservice.h"
 #include "application/commercial/sales/services/saleservice.h"
 #include "application/commercial/services/commercialservice.h"
@@ -65,13 +67,17 @@
 #include "presentation/settings/usermanagementwidget.h"
 
 #include <QApplication>
+#include <QDir>
 #include <QFile>
+#include <QFileDialog>
+#include <QFileInfo>
 #include <QGraphicsOpacityEffect>
 #include <QMessageBox>
 #include <QPropertyAnimation>
 #include <QSqlDatabase>
 #include <QSqlError>
 #include <QSqlQuery>
+#include <QStandardPaths>
 #include <QTextStream>
 
 namespace {
@@ -111,6 +117,75 @@ void applyGlobalStyle()
     } else {
         qWarning() << "No se pudo abrir la hoja de estilos:" << styleFile.fileName();
     }
+}
+
+bool ensureExtraordinaryPaymentStatus(QSqlDatabase &db, QString *error)
+{
+    if (!error)
+        return false;
+    error->clear();
+
+    QSqlQuery constraint(db);
+    if (!constraint.exec(QStringLiteral(
+            "SELECT EXISTS ("
+            "SELECT 1 FROM pg_constraint "
+            "WHERE conrelid = to_regclass('sale_payments') "
+            "AND contype = 'c' "
+            "AND pg_get_constraintdef(oid) LIKE '%Adelantado%')"))) {
+        *error = constraint.lastError().text();
+        return false;
+    }
+    if (!constraint.next()) {
+        *error = QStringLiteral("No se pudo verificar el estado de pago extraordinario.");
+        return false;
+    }
+    const bool statusAllowed = constraint.value(0).toBool();
+    constraint.finish();
+    if (statusAllowed)
+        return true;
+
+    if (!db.transaction()) {
+        *error = db.lastError().text();
+        return false;
+    }
+    QSqlQuery migration(db);
+    if (!migration.exec(QStringLiteral(
+            "ALTER TABLE sale_payments "
+            "DROP CONSTRAINT IF EXISTS sale_payments_status_check"))) {
+        *error = migration.lastError().text();
+    } else if (!migration.exec(QStringLiteral(
+                   "ALTER TABLE sale_payments "
+                   "ADD CONSTRAINT sale_payments_status_check "
+                   "CHECK (status IN ('Pendiente', 'Pagado', 'Parcial', "
+                   "'Atrasado', 'Adelantado'))"))) {
+        *error = migration.lastError().text();
+    }
+    migration.finish();
+    if (!error->isEmpty()) {
+        db.rollback();
+        return false;
+    }
+    if (!db.commit()) {
+        *error = db.lastError().text();
+        db.rollback();
+        return false;
+    }
+    return true;
+}
+
+bool ensureInterestIvaAllocation(QSqlDatabase &db, QString *error)
+{
+    if (!error)
+        return false;
+    error->clear();
+    QSqlQuery migration(db);
+    if (!migration.exec(QStringLiteral(
+            "ALTER TABLE sale_payments "
+            "ADD COLUMN IF NOT EXISTS interest_iva_allocation NUMERIC(12, 2)"))) {
+        *error = migration.lastError().text();
+        return false;
+    }
+    return true;
 }
 
 // Desvanece un widget. Al terminar le quita el efecto: mientras está puesto,
@@ -170,6 +245,22 @@ bool CompositionRoot::start()
             QMessageBox::critical(nullptr, QStringLiteral("Error al actualizar la base"),
                 QStringLiteral("No se pudo poner al día el esquema de la base de datos: %1")
                     .arg(upgrade.errorMessage));
+            return false;
+        }
+
+        QString migrationError;
+        if (!ensureExtraordinaryPaymentStatus(db, &migrationError)) {
+            QMessageBox::critical(
+                nullptr, QStringLiteral("Error de base de datos"),
+                QStringLiteral("No se pudo habilitar el estado de pagos extraordinarios. %1")
+                    .arg(migrationError));
+            return false;
+        }
+        if (!ensureInterestIvaAllocation(db, &migrationError)) {
+            QMessageBox::critical(
+                nullptr, QStringLiteral("Error de base de datos"),
+                QStringLiteral("No se pudo habilitar el registro del IVA de intereses. %1")
+                    .arg(migrationError));
             return false;
         }
 
@@ -288,6 +379,19 @@ void CompositionRoot::showMain(const application::SessionDto &session)
 
         mainWindow->setSaleDetailsFactory([this, role = session.role](QWidget *parent, int folio) {
             auto *view = new SaleDetails(role, parent);
+            connect(view, &SaleDetails::paymentPrintRequested, this,
+                    [this, parent](const application::CommercialSaleDetailsDto &sale,
+                                   const application::CommercialPaymentDto &payment) {
+                        savePaymentNote(parent, sale, payment);
+                    });
+            connect(view, &SaleDetails::paymentReceiptRequested, this,
+                    [this, parent](const application::CommercialPaymentDto &payment) {
+                        savePaymentReceipt(parent, payment);
+                    });
+            connect(view, &SaleDetails::extraordinaryPaymentReceiptRequested, this,
+                    [this, parent](const application::CommercialPaymentDto &payment) {
+                        saveExtraordinaryPaymentReceipt(parent, payment);
+                    });
             auto *presenter = new presentation::CommercialSaleDetailsPresenter(
                 *view, *m_commercial, m_runner, folio, role, view);
             view->bind(*presenter);
@@ -346,4 +450,88 @@ void CompositionRoot::showMain(const application::SessionDto &session)
         mainWindow->showMaximized();
         fade(mainWindow, 0.0, 1.0);
     });
+}
+
+void CompositionRoot::savePaymentNote(
+    QWidget *parent, const application::CommercialSaleDetailsDto &sale,
+    const application::CommercialPaymentDto &payment)
+{
+    QString error;
+    const QString html = PaymentNoteTemplate::fillTemplate(sale, payment, &error);
+    if (html.isEmpty()) {
+        QMessageBox::warning(parent, QStringLiteral("Guardar pagaré"), error);
+        return;
+    }
+
+    QString outputPath = QFileDialog::getSaveFileName(
+        parent, QStringLiteral("Guardar pagaré"),
+        PaymentNoteTemplate::suggestedFileName(payment),
+        QStringLiteral("Documento PDF (*.pdf)"));
+    if (outputPath.isEmpty())
+        return;
+    if (QFileInfo(outputPath).suffix().isEmpty())
+        outputPath += QStringLiteral(".pdf");
+    if (!PaymentNoteTemplate::writePdf(html, outputPath, &error))
+        QMessageBox::warning(parent, QStringLiteral("Guardar pagaré"), error);
+}
+
+void CompositionRoot::savePaymentReceipt(
+    QWidget *parent, const application::CommercialPaymentDto &payment)
+{
+    QString error;
+    const QString html = PaymentReceiptTemplate::fillTemplate(payment, &error);
+    if (html.isEmpty()) {
+        QMessageBox::warning(parent, QStringLiteral("Guardar recibo de cobro"), error);
+        return;
+    }
+
+    QString outputPath = QFileDialog::getSaveFileName(
+        parent, QStringLiteral("Guardar recibo de cobro"),
+        PaymentReceiptTemplate::suggestedFileName(payment),
+        QStringLiteral("Documento PDF (*.pdf)"));
+    if (outputPath.isEmpty())
+        return;
+    if (QFileInfo(outputPath).suffix().isEmpty())
+        outputPath += QStringLiteral(".pdf");
+    if (!PaymentReceiptTemplate::writePdf(html, outputPath, &error))
+        QMessageBox::warning(parent, QStringLiteral("Guardar recibo de cobro"), error);
+}
+
+void CompositionRoot::saveExtraordinaryPaymentReceipt(
+    QWidget *parent, const application::CommercialPaymentDto &payment)
+{
+    const QString downloadsDirectory =
+        QStandardPaths::writableLocation(QStandardPaths::DownloadLocation);
+    if (downloadsDirectory.isEmpty()) {
+        QMessageBox::warning(
+            parent, QStringLiteral("Guardar recibo"),
+            QStringLiteral("El pago quedó registrado, pero no se encontró la carpeta de Descargas."));
+        return;
+    }
+
+    QString error;
+    const QString html = PaymentReceiptTemplate::fillTemplate(payment, &error);
+    if (html.isEmpty()) {
+        QMessageBox::warning(
+            parent, QStringLiteral("Guardar recibo"),
+            QStringLiteral("El pago quedó registrado, pero no se pudo generar el recibo: %1")
+                .arg(error));
+        return;
+    }
+
+    QString outputPath = QFileDialog::getSaveFileName(
+        parent, QStringLiteral("Guardar comprobante de pago extraordinario"),
+        QDir(downloadsDirectory).filePath(
+            PaymentReceiptTemplate::suggestedFileName(payment)),
+        QStringLiteral("Documento PDF (*.pdf)"));
+    if (outputPath.isEmpty())
+        return;
+    if (QFileInfo(outputPath).suffix().isEmpty())
+        outputPath += QStringLiteral(".pdf");
+    if (!PaymentReceiptTemplate::writePdf(html, outputPath, &error)) {
+        QMessageBox::warning(
+            parent, QStringLiteral("Guardar recibo"),
+            QStringLiteral("El pago quedó registrado, pero no se pudo guardar el recibo: %1")
+                .arg(error));
+    }
 }

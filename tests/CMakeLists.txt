@@ -102,6 +102,11 @@ seminuevos_add_test(tst_saleservice
     LIBS seminuevos_application
 )
 
+seminuevos_add_test(tst_partialpaymentallocation
+    SOURCES application/tst_partialpaymentallocation.cpp
+    LIBS seminuevos_application
+)
+
 seminuevos_add_test(tst_vehiclerecordservice
     SOURCES application/tst_vehiclerecordservice.cpp support/fakes.h support/registrationfixtures.h
     LIBS seminuevos_application
@@ -238,6 +243,14 @@ if(SEMINUEVOS_DB_TESTS)
     )
     set_tests_properties(tst_registration_db PROPERTIES LABELS "db")
     target_compile_definitions(tst_registration_db PRIVATE
+        SEMINUEVOS_SOURCE_DIR="${PROJECT_SOURCE_DIR}")
+
+    seminuevos_add_test(tst_latepartialpayment_db
+        SOURCES adapters/tst_latepartialpayment_db.cpp
+        LIBS seminuevos_application seminuevos_persistence
+    )
+    set_tests_properties(tst_latepartialpayment_db PROPERTIES LABELS "db")
+    target_compile_definitions(tst_latepartialpayment_db PRIVATE
         SEMINUEVOS_SOURCE_DIR="${PROJECT_SOURCE_DIR}")
 endif()
 

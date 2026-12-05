@@ -15,10 +15,24 @@ public:
     QList<application::CommercialSaleDto> search(
         const application::CommercialFilterDto &filter, QString *error) override;
     application::CommercialSaleDetailsDto saleDetails(int folio, QString *error) override;
+    application::CommercialPaymentLookupResultDto nextUnpaidPayment(
+        int saleFolio) override;
     application::CommercialSaleRegistrationDetailsDto saleRegistrationDetails(
         int folio, QString *error) override;
     bool updatePaymentWaiver(int paymentFolio, bool waived, domain::UserRole role,
                              QString *error) override;
+    bool updatePaymentStatusesForSchedule(int saleFolio, const QDate &currentDate,
+                                          QString *error) override;
+    bool recordPayment(const application::CommercialPaymentDto &payment,
+                       domain::UserRole role,
+                       int *saleFolio,
+                       int *installmentNumber,
+                       QString *error) override;
+    bool recordExtraordinaryPayment(
+        const application::CommercialExtraordinaryPaymentDto &payment,
+        int *saleFolio,
+        int *installmentNumber,
+        QString *error) override;
 
 private:
     ConnectionPool &m_pool;

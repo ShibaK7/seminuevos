@@ -10,7 +10,7 @@
     <height>760</height>
    </rect>
   </property>
-  <layout class="QVBoxLayout" name="mainLayout" stretch="0,3,9">
+  <layout class="QVBoxLayout" name="mainLayout" stretch="0,0,9">
    <item>
     <layout class="QHBoxLayout" name="topBarLayout">
      <item>
@@ -70,13 +70,13 @@
      <item>
       <widget class="QFrame" name="saleCard">
        <property name="frameShape">
-        <enum>QFrame::Shape::StyledPanel</enum>
+        <enum>QFrame::Shape::NoFrame</enum>
        </property>
        <property name="frameShadow">
         <enum>QFrame::Shadow::Plain</enum>
        </property>
        <property name="class" stdset="0">
-        <string notr="true">navBar</string>
+        <string notr="true"/>
        </property>
        <layout class="QVBoxLayout" name="saleCardLayout">
         <item>
@@ -217,13 +217,13 @@
      <item>
       <widget class="QFrame" name="paymentsCard">
        <property name="frameShape">
-        <enum>QFrame::Shape::StyledPanel</enum>
+        <enum>QFrame::Shape::NoFrame</enum>
        </property>
        <property name="frameShadow">
         <enum>QFrame::Shadow::Plain</enum>
        </property>
        <property name="class" stdset="0">
-        <string notr="true">navBar</string>
+        <string notr="true"/>
        </property>
        <layout class="QVBoxLayout" name="paymentsCardLayout">
         <item>
@@ -376,13 +376,13 @@
    <item>
     <widget class="QFrame" name="paymentScheduleCard">
      <property name="frameShape">
-      <enum>QFrame::Shape::StyledPanel</enum>
+      <enum>QFrame::Shape::NoFrame</enum>
      </property>
      <property name="frameShadow">
       <enum>QFrame::Shadow::Plain</enum>
      </property>
      <property name="class" stdset="0">
-      <string notr="true">navBar</string>
+      <string notr="true"/>
      </property>
      <layout class="QVBoxLayout" name="scheduleLayout">
       <item>
@@ -390,12 +390,31 @@
         <item>
          <widget class="QLabel" name="paymentsTitle">
           <property name="text">
-           <string>Pagos efectuados (0/0)</string>
+           <string>Cobros efectuados (0/0)</string>
           </property>
           <property name="class" stdset="0">
            <string notr="true">h1</string>
           </property>
          </widget>
+        </item>
+        <item>
+         <spacer name="horizontalSpacer">
+          <property name="orientation">
+           <enum>Qt::Orientation::Horizontal</enum>
+          </property>
+          <property name="sizeType">
+           <enum>QSizePolicy::Policy::Fixed</enum>
+          </property>
+          <property name="sizeHint" stdset="0">
+           <size>
+            <width>20</width>
+            <height>20</height>
+           </size>
+          </property>
+         </spacer>
+        </item>
+        <item>
+         <widget class="QComboBox" name="paymentsFilterCombo"/>
         </item>
         <item>
          <spacer name="scheduleTitleSpacer">
@@ -413,7 +432,7 @@
         <item>
          <widget class="QPushButton" name="addPaymentButton">
           <property name="text">
-           <string>Agregar Pago</string>
+           <string>Agregar Pago Extraordinario</string>
           </property>
           <property name="class" stdset="0">
            <string notr="true">secondary</string>
@@ -437,13 +456,13 @@
          <enum>QAbstractItemView::SelectionBehavior::SelectRows</enum>
         </property>
         <property name="sortingEnabled">
-         <bool>true</bool>
+         <bool>false</bool>
         </property>
         <property name="wordWrap">
          <bool>true</bool>
         </property>
         <property name="columnCount">
-         <number>10</number>
+         <number>9</number>
         </property>
         <property name="supportedDragActions">
          <set>Qt::DropAction::CopyAction</set>
@@ -460,7 +479,6 @@
         <attribute name="verticalHeaderStretchLastSection">
          <bool>false</bool>
         </attribute>
-        <column/>
         <column/>
         <column/>
         <column/>
