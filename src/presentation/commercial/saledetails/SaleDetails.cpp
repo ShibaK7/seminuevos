@@ -4,9 +4,11 @@
 #include "presentation/commercial/saledetails/dialogpayment/dialogpayment.h"
 #include "presentation/commercial/saledetails/dialogpayment/extraordinarypaymentdialog.h"
 #include "presentation/commercial/saledetails/saledetailspresenter.h"
+#include "presentation/common/forms/formsupport.h"
 
 #include <QAction>
 #include <QComboBox>
+#include <QFrame>
 #include <QHeaderView>
 #include <QMenu>
 #include <QMessageBox>
@@ -128,6 +130,11 @@ SaleDetails::SaleDetails(domain::UserRole role, QWidget *parent)
     , m_role(role)
 {
     ui->setupUi(this);
+    for (QFrame *card : {ui->paymentsCard, ui->saleCard, ui->paymentScheduleCard}) {
+        card->setObjectName(QStringLiteral("cardPanel"));
+        formsupport::applyFloatingShadow(card);
+    }
+
     ui->saleFolioValue->setText(QStringLiteral("—"));
     ui->vehicleValue->setText(QStringLiteral("—"));
     ui->saleDateValue->setText(QStringLiteral("—"));
