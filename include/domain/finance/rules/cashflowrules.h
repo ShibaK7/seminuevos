@@ -6,6 +6,8 @@
 
 #include <QList>
 
+#include <optional>
+
 namespace domain {
 
 // Los términos de una compra que deciden si mueve dinero.
@@ -62,6 +64,14 @@ public:
                                               const QString &concept, const QDate &date);
     static QList<CashMovement> forExpense(PaymentMethod method, qint64 totalHundredths,
                                           const QString &concept, const QDate &date);
+
+    // Una salida de Caja Fuerte que el Administrador captura. Si regresa a
+    // Caja Chica o a Cantidad Banco (`destination`) es un traspaso: sale de
+    // Caja Fuerte y entra a esa cuenta. Si no, es una salida extraordinaria:
+    // el dinero deja el negocio.
+    static QList<CashMovement> forSafeWithdrawal(std::optional<CashAccount> destination,
+                                                 qint64 hundredths, const QString &concept,
+                                                 const QDate &date);
 
     // El orden en que se aplican: por cuenta, siempre el mismo, para que dos
     // sesiones que mueven las mismas cuentas no se esperen una a la otra en

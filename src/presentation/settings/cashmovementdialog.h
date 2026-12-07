@@ -19,8 +19,9 @@ QT_END_NAMESPACE
 //   - Opening: los saldos iniciales de las cuentas que aún no lo tienen
 //     (una vez por cuenta);
 //   - Deposit: ingreso a Caja Fuerte desde Caja Chica o Cantidad Banco;
-//   - Withdrawal: retiro de Caja Fuerte, con cuándo salió, el concepto y
-//     cuánto.
+//   - Withdrawal: salida de Caja Fuerte, con a dónde va (fuera del negocio,
+//     o de regreso a Caja Chica o a Cantidad Banco), cuándo salió, el
+//     concepto y cuánto.
 // En el ingreso y el retiro, el monto no puede pasar de lo que hay en la
 // cuenta de la que sale: el campo tiene ese máximo y dice cuánto hay. Su
 // formulario es cashmovementdialog.ui, en esta misma carpeta.
@@ -63,6 +64,9 @@ private:
     // Lo que hay en la cuenta de la que sale el dinero, como máximo del
     // monto y como aviso bajo él.
     void applyAvailable();
+    // Lo que dice el formulario según a dónde va el dinero (Withdrawal).
+    void applyDestination();
+    std::optional<domain::CashAccount> destination() const;
     qint64 balanceOf(domain::CashAccount account) const;
     bool isOpened(domain::CashAccount account) const;
     QDoubleSpinBox *openingSpinOf(domain::CashAccount account) const;

@@ -3,6 +3,7 @@
 #include "adapters/persistence/connectionpool.h"
 #include "adapters/persistence/finance/cashledgerwriter.h"
 #include "adapters/persistence/settings/activeadministrator.h"
+#include "domain/finance/rules/cashflowrules.h"
 
 #include <QSqlError>
 #include <QSqlQuery>
@@ -251,11 +252,17 @@ WriteOutcome SqlCashLedger::withdrawFromSafe(const application::SafeWithdrawalDt
     return inAdministratorTransaction(actorId, [&withdrawal, actorId](QSqlDatabase &db) {
         cashledger::References references;
         references.userId = actorId;
+        // Si regresa a otra cuenta, sus dos patas van unidas como traspaso.
+        if (withdrawal.destination) {
+            QString error;
+            references.transferId = cashledger::nextTransferId(db, &error);
+            if (!references.transferId)
+                return failed(error);
+        }
         return fromApply(cashledger::applyMovements(
             db,
-            {domain::CashMovement::outflow(domain::CashAccount::Safe, withdrawal.hundredths,
-                                           domain::CashMovementKind::Withdrawal, withdrawal.concept,
-                                           withdrawal.date)},
+            domain::CashFlowRules::forSafeWithdrawal(withdrawal.destination, withdrawal.hundredths,
+                                                     withdrawal.concept, withdrawal.date),
             references));
     });
 }

@@ -7,6 +7,8 @@
 #include <QDate>
 #include <QString>
 
+#include <optional>
+
 namespace domain {
 
 // Lo que el Administrador captura a mano sobre las cuentas: el saldo inicial,
@@ -25,6 +27,7 @@ public:
     static QString amountField();
     static QString dateField();
     static QString conceptField();
+    static QString destinationField();
 
     // Saldo inicial de cualquiera de las tres cuentas: cero o más.
     static void checkOpening(CashAccount account, qint64 hundredths, ValidationResult &result);
@@ -34,10 +37,13 @@ public:
     static void checkSafeDeposit(CashAccount source, qint64 hundredths, qint64 available,
                                  ValidationResult &result);
 
-    // Retiro de Caja Fuerte: cuándo salió (no después de hoy), el concepto y
-    // cuánto (más de cero y no más de lo que hay).
+    // Salida de Caja Fuerte: cuándo salió (no después de hoy), el concepto y
+    // cuánto (más de cero y no más de lo que hay). `destination` es a dónde
+    // regresa el dinero (Caja Chica o Cantidad Banco); ninguno si sale del
+    // negocio (salida extraordinaria).
     static void checkSafeWithdrawal(const QDate &date, const QDate &today, const QString &concept,
-                                    qint64 hundredths, qint64 available, ValidationResult &result);
+                                    qint64 hundredths, qint64 available,
+                                    std::optional<CashAccount> destination, ValidationResult &result);
 
     // "Caja Chica solo tiene $1,500.00 disponibles."
     static QString insufficientFundsMessage(CashAccount account, qint64 available);

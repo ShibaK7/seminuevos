@@ -80,12 +80,15 @@ struct SafeDepositDto
     qint64 hundredths = 0;
 };
 
-// Retiro de Caja Fuerte: cuándo salió, el concepto y cuánto.
+// Salida de Caja Fuerte: cuándo salió, el concepto, cuánto y a dónde va.
 struct SafeWithdrawalDto
 {
     QDate date;
     QString concept;
     qint64 hundredths = 0;
+    // Caja Chica o Cantidad Banco si el dinero regresa a ellas; ninguna si
+    // sale del negocio (salida extraordinaria).
+    std::optional<domain::CashAccount> destination;
 };
 
 struct CashWriteResult

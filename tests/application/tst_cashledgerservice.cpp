@@ -156,6 +156,27 @@ private slots:
         QCOMPARE(m_ledger.movements.last().date, kToday);
     }
 
+    // El dinero que regresa a Caja Chica se resta de Caja Fuerte y se suma
+    // allá, con los mismos datos que un retiro.
+    void withdrawalCanReturnTheMoney()
+    {
+        m_ledger.setBalance(CashAccount::PettyCash, 50000);
+        m_ledger.setBalance(CashAccount::Safe, 300000);
+        const auto result = service().withdrawFromSafe(
+            {kToday, QStringLiteral(" Cambio para la semana "), 100000, CashAccount::PettyCash}, admin(), kToday);
+        QCOMPARE(result.status, Status::Saved);
+        QCOMPARE(m_ledger.balance(CashAccount::Safe), qint64(200000));
+        QCOMPARE(m_ledger.balance(CashAccount::PettyCash), qint64(150000));
+        QCOMPARE(m_ledger.movements.last().kind, domain::CashMovementKind::Transfer);
+        QCOMPARE(m_ledger.movements.last().concept, QStringLiteral("Desde Caja Fuerte: Cambio para la semana"));
+
+        // Tampoco regresa más de lo que hay.
+        const auto tooMuch = service().withdrawFromSafe(
+            {kToday, QStringLiteral("Cambio"), 200001, CashAccount::Bank}, admin(), kToday);
+        QCOMPARE(tooMuch.status, Status::Rejected);
+        QCOMPARE(m_ledger.balance(CashAccount::Bank), qint64(0));
+    }
+
     void withdrawalNeedsWhenWhatAndHowMuch()
     {
         m_ledger.setBalance(CashAccount::Safe, 100);

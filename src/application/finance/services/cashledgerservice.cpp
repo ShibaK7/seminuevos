@@ -150,7 +150,7 @@ CashWriteResult CashLedgerService::withdrawFromSafe(const SafeWithdrawalDto &wit
     domain::ValidationResult validation;
     domain::CashMovementPolicy::checkSafeWithdrawal(
         withdrawal.date, today, withdrawal.concept, withdrawal.hundredths,
-        balanceOf(*balances, domain::CashAccount::Safe), validation);
+        balanceOf(*balances, domain::CashAccount::Safe), withdrawal.destination, validation);
     if (!validation.isValid())
         return rejected(validation);
 

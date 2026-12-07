@@ -380,6 +380,36 @@ private slots:
         QCOMPARE(movements.first().hundredths, qint64(-100000));
     }
 
+    // Lo que regresa de Caja Fuerte a Cantidad Banco es un traspaso: las dos
+    // patas con la misma fecha, quien lo hizo y unidas por su transfer_id.
+    void withdrawalCanReturnToAnotherAccount()
+    {
+        openWith(500000, 0);
+        SqlCashLedger ledger(*m_pool);
+        QCOMPARE(ledger.depositToSafe({CashAccount::PettyCash, 300000}, m_adminId).status, WriteStatus::Ok);
+        const QDate when(2026, 12, 1);
+        QCOMPARE(ledger.withdrawFromSafe({when, QStringLiteral("Depósito al banco"), 120000, CashAccount::Bank},
+                                         m_adminId)
+                     .status,
+                 WriteStatus::Ok);
+        QCOMPARE(balance(CashAccount::Safe), qint64(180000));
+        QCOMPARE(balance(CashAccount::Bank), qint64(120000));
+        QCOMPARE(scalar(QStringLiteral("SELECT count(DISTINCT transfer_id) FROM cash_movements "
+                                       "WHERE occurred_on = DATE '2026-12-01' AND kind = 'Traspaso' "
+                                       "AND user_id IS NOT NULL")),
+                 qint64(1));
+        QCOMPARE(scalar(QStringLiteral("SELECT count(*) FROM cash_movements WHERE occurred_on = DATE '2026-12-01'")),
+                 qint64(2));
+
+        // Sin saldo en Caja Fuerte no regresa nada, ni a medias.
+        QCOMPARE(ledger.withdrawFromSafe({when, QStringLiteral("Otra vez"), 180001, CashAccount::PettyCash},
+                                         m_adminId)
+                     .status,
+                 WriteStatus::Insufficient);
+        QCOMPARE(balance(CashAccount::PettyCash), qint64(200000));
+        QCOMPARE(balance(CashAccount::Safe), qint64(180000));
+    }
+
     // Quien ya no es Administrador activo no mueve nada.
     void onlyAnActiveAdministratorWrites()
     {

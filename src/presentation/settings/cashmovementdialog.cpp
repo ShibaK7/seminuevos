@@ -17,6 +17,9 @@ qint64 hundredthsOf(double pesos)
     return std::llround(pesos * 100.0);
 }
 
+// El dato del destino "Salida extraordinaria" (no es una cuenta).
+constexpr int kLeavesTheBusiness = -1;
+
 QString pesos(qint64 hundredths)
 {
     return QStringLiteral("$%1").arg(
@@ -40,6 +43,14 @@ CashMovementDialog::CashMovementDialog(Mode mode, const QList<application::CashB
         if (account != domain::CashAccount::Safe)
             ui->sourceCombo->addItem(domain::displayLabel(account), static_cast<int>(account));
     }
+    // A dónde va lo que sale de Caja Fuerte: fuera del negocio, o de regreso
+    // a Caja Chica o a Cantidad Banco.
+    ui->destinationCombo->addItem(QStringLiteral("Salida extraordinaria"), kLeavesTheBusiness);
+    for (const domain::CashAccount account : domain::allCashAccounts()) {
+        if (account != domain::CashAccount::Safe)
+            ui->destinationCombo->addItem(QStringLiteral("Regresa a %1").arg(domain::displayLabel(account)),
+                                          static_cast<int>(account));
+    }
     ui->dateEdit->setDate(QDate::currentDate());
     ui->dateEdit->setMaximumDate(QDate::currentDate());
 
@@ -54,6 +65,7 @@ CashMovementDialog::CashMovementDialog(Mode mode, const QList<application::CashB
         ui->movementForm->setRowVisible(openingSpinOf(account), pending);
     }
     ui->movementForm->setRowVisible(ui->sourceCombo, deposit);
+    ui->movementForm->setRowVisible(ui->destinationCombo, withdrawal);
     ui->movementForm->setRowVisible(ui->dateEdit, withdrawal);
     ui->movementForm->setRowVisible(ui->conceptEdit, withdrawal);
     ui->movementForm->setRowVisible(ui->amountSpin, !opening);
@@ -74,12 +86,14 @@ CashMovementDialog::CashMovementDialog(Mode mode, const QList<application::CashB
     case Mode::Withdrawal:
         setWindowTitle(QStringLiteral("Retirar de Caja Fuerte"));
         ui->titleLabel->setText(QStringLiteral("Retirar de Caja Fuerte"));
-        ui->hintLabel->setText(QStringLiteral("El dinero sale de Caja Fuerte."));
+        applyDestination();
         break;
     }
 
     applyAvailable();
     connect(ui->sourceCombo, &QComboBox::currentIndexChanged, this, &CashMovementDialog::applyAvailable);
+    connect(ui->destinationCombo, &QComboBox::currentIndexChanged, this,
+            &CashMovementDialog::applyDestination);
     connect(ui->acceptButton, &QPushButton::clicked, this, &CashMovementDialog::submitted);
     connect(ui->cancelButton, &QPushButton::clicked, this, &QDialog::reject);
 }
@@ -101,6 +115,26 @@ qint64 CashMovementDialog::balanceOf(domain::CashAccount account) const
             return balance.hundredths;
     }
     return 0;
+}
+
+std::optional<domain::CashAccount> CashMovementDialog::destination() const
+{
+    const int data = ui->destinationCombo->currentData().toInt();
+    if (data == kLeavesTheBusiness)
+        return std::nullopt;
+    return static_cast<domain::CashAccount>(data);
+}
+
+void CashMovementDialog::applyDestination()
+{
+    if (m_mode != Mode::Withdrawal)
+        return;
+    const std::optional<domain::CashAccount> to = destination();
+    ui->hintLabel->setText(
+        to ? QStringLiteral("El dinero sale de Caja Fuerte y regresa a %1: una se resta y la otra se "
+                            "suma.")
+                 .arg(domain::displayLabel(*to))
+           : QStringLiteral("El dinero sale de Caja Fuerte y deja el negocio."));
 }
 
 bool CashMovementDialog::isOpened(domain::CashAccount account) const
@@ -169,6 +203,7 @@ application::SafeWithdrawalDto CashMovementDialog::withdrawal() const
     withdrawal.date = ui->dateEdit->date();
     withdrawal.concept = ui->conceptEdit->text();
     withdrawal.hundredths = hundredthsOf(ui->amountSpin->value());
+    withdrawal.destination = destination();
     return withdrawal;
 }
 

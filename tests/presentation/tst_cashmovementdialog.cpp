@@ -122,6 +122,26 @@ private slots:
         QCOMPARE(withdrawal.date, QDate::currentDate().addDays(-2));
         QCOMPARE(withdrawal.concept, QStringLiteral("Pago de nómina"));
         QCOMPARE(withdrawal.hundredths, qint64(12050));
+        // Por omisión, una salida extraordinaria.
+        QCOMPARE(withdrawal.destination, std::nullopt);
+    }
+
+    // La salida también puede regresar a Caja Chica o a Cantidad Banco.
+    void withdrawalCanGoBackToTheOtherAccounts()
+    {
+        CashMovementDialog dialog(Mode::Withdrawal, balances());
+        dialog.show();
+        auto *destination = find<QComboBox>(dialog, "destinationCombo");
+        QVERIFY(destination->isVisible());
+        QCOMPARE(destination->count(), 3);
+        QCOMPARE(destination->itemText(0), QStringLiteral("Salida extraordinaria"));
+        QCOMPARE(destination->itemText(1), QStringLiteral("Regresa a Caja Chica"));
+        QCOMPARE(destination->itemText(2), QStringLiteral("Regresa a Cantidad Banco"));
+        destination->setCurrentIndex(2);
+        QVERIFY(find<QLabel>(dialog, "hintLabel")->text().contains(QStringLiteral("Cantidad Banco")));
+        // El máximo sigue siendo lo que hay en Caja Fuerte.
+        QCOMPARE(find<QDoubleSpinBox>(dialog, "amountSpin")->maximum(), 300.0);
+        QCOMPARE(dialog.withdrawal().destination, std::optional<CashAccount>(CashAccount::Bank));
     }
 
     void acceptOnlyAnnouncesAndErrorsAppearUnderTheirFields()

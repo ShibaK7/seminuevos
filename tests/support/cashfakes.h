@@ -6,6 +6,7 @@
 // dependan de ellas.
 
 #include "application/finance/ports/cashledger.h"
+#include "domain/finance/rules/cashflowrules.h"
 
 #include <QMap>
 #include <QSet>
@@ -114,9 +115,8 @@ public:
         WriteOutcome outcome = check(actorId);
         if (outcome.status != WriteOutcome::Status::Ok)
             return outcome;
-        return apply({domain::CashMovement::outflow(domain::CashAccount::Safe, withdrawal.hundredths,
-                                                    domain::CashMovementKind::Withdrawal, withdrawal.concept,
-                                                    withdrawal.date)},
+        return apply(domain::CashFlowRules::forSafeWithdrawal(withdrawal.destination, withdrawal.hundredths,
+                                                              withdrawal.concept, withdrawal.date),
                      actorId);
     }
 
