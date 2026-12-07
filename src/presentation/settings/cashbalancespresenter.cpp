@@ -139,7 +139,10 @@ void CashBalancesPresenter::onSubmitWithdrawal(const application::SafeWithdrawal
     write([service, actor, withdrawal, today] {
               return service->withdrawFromSafe(withdrawal, actor, today);
           },
-          QStringLiteral("Se registró el retiro de Caja Fuerte."));
+          withdrawal.destination
+              ? QStringLiteral("El dinero regresó de Caja Fuerte a %1.")
+                    .arg(domain::displayLabel(*withdrawal.destination))
+              : QStringLiteral("Se registró la salida extraordinaria de Caja Fuerte."));
 }
 
 void CashBalancesPresenter::write(std::function<application::CashWriteResult()> work,
