@@ -128,7 +128,7 @@ private:
         return query.value(0).toInt();
     }
 
-    // Abre Caja Chica y Banco con estos saldos (Caja Fuerte en cero).
+    // Abre Caja Chica y Banco con estos saldos (Caja Fuerte sigue sin abrir).
     void openWith(qint64 pettyCash, qint64 bank)
     {
         SqlCashLedger ledger(*m_pool);
@@ -197,7 +197,7 @@ private slots:
     {
         QVERIFY(exec(QStringLiteral("DELETE FROM cash_movements")));
         QVERIFY(exec(QStringLiteral("UPDATE cash_accounts SET balance = 0, updated_at = NULL, "
-                                    "opened = (account = 'Caja Fuerte')")));
+                                    "opened = FALSE")));
     }
 
     // En una base de antes, SchemaUpgrade crea las dos tablas con sus tres
@@ -212,8 +212,49 @@ private slots:
             QVERIFY2(upgrade.ok, qPrintable(upgrade.errorMessage));
         }
         QCOMPARE(scalar(QStringLiteral("SELECT count(*) FROM cash_accounts")), qint64(3));
+        QCOMPARE(scalar(QStringLiteral("SELECT count(*) FROM cash_accounts WHERE opened")), qint64(0));
+        QCOMPARE(scalar(QStringLiteral("SELECT count(*) FROM cash_movements")), qint64(0));
+    }
+
+    // Caja Fuerte nacía abierta en cero. En una base de entonces, si nadie la
+    // ha tocado vuelve a quedar por capturar; si ya se movió o se abrió a
+    // mano, se queda como está.
+    void schemaUpgradeLetsAnUntouchedSafeBeOpened()
+    {
+        const auto upgrade = [this] {
+            ConnectionPool::Handle handle = m_pool->acquire();
+            const SchemaUpgrade::Result result = SchemaUpgrade::run(handle.database());
+            QVERIFY2(result.ok, qPrintable(result.errorMessage));
+        };
+        QVERIFY(exec(QStringLiteral("UPDATE cash_accounts SET opened = TRUE WHERE account = 'Caja Fuerte'")));
+        upgrade();
+        QCOMPARE(scalar(QStringLiteral("SELECT count(*) FROM cash_accounts WHERE opened")), qint64(0));
+
+        // Abierta en cero a mano: no hay movimiento, pero ya no se reabre.
+        SqlCashLedger ledger(*m_pool);
+        QCOMPARE(ledger.open({std::nullopt, std::nullopt, 0}, m_adminId).status, WriteStatus::Ok);
+        upgrade();
         QCOMPARE(scalar(QStringLiteral("SELECT count(*) FROM cash_accounts WHERE opened")), qint64(1));
         QCOMPARE(scalar(QStringLiteral("SELECT count(*) FROM cash_movements")), qint64(0));
+    }
+
+    // Caja Fuerte se abre con su saldo inicial, también después de las otras.
+    void safeIsOpenedWithItsBalance()
+    {
+        openWith(2000000, 10000000);
+        SqlCashLedger ledger(*m_pool);
+        QCOMPARE(ledger.open({std::nullopt, std::nullopt, 750000}, m_adminId).status, WriteStatus::Ok);
+        QCOMPARE(balance(CashAccount::Safe), qint64(750000));
+        QCOMPARE(balance(CashAccount::PettyCash), qint64(2000000));
+        QCOMPARE(scalar(QStringLiteral("SELECT count(*) FROM cash_movements WHERE kind = 'Apertura' "
+                                       "AND account = 'Caja Fuerte'")),
+                 qint64(1));
+        QCOMPARE(ledger.open({std::nullopt, std::nullopt, 1}, m_adminId).status, WriteStatus::AlreadyOpened);
+        // Todo o nada: si una ya estaba abierta, la otra tampoco se abre.
+        QVERIFY(exec(QStringLiteral("UPDATE cash_accounts SET opened = FALSE WHERE account = 'Banco'")));
+        QCOMPARE(ledger.open({std::nullopt, 5, 1}, m_adminId).status, WriteStatus::AlreadyOpened);
+        QCOMPARE(scalar(QStringLiteral("SELECT count(*) FROM cash_accounts WHERE NOT opened")), qint64(1));
+        QCOMPARE(balance(CashAccount::Bank), qint64(10000000));
     }
 
     // Dos apps que arrancan a la vez sobre una base vieja: las dos abren, y
@@ -345,7 +386,7 @@ private slots:
         SqlCashLedger ledger(*m_pool);
         QCOMPARE(ledger.open({100, 100}, m_sellerId).status, WriteStatus::ActorNotAllowed);
         QCOMPARE(balance(CashAccount::PettyCash), qint64(0));
-        QCOMPARE(scalar(QStringLiteral("SELECT count(*) FROM cash_accounts WHERE opened")), qint64(1));
+        QCOMPARE(scalar(QStringLiteral("SELECT count(*) FROM cash_accounts WHERE opened")), qint64(0));
     }
 
     // El ayudante corre dentro de la transacción de quien llama: si esa se

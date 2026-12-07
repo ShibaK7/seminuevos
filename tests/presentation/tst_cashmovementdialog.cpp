@@ -48,20 +48,40 @@ private:
     }
 
 private slots:
-    // Los saldos iniciales: Caja Chica y Cantidad Banco, nada más.
-    void openingAsksForTheTwoAccounts()
+    // Los saldos iniciales de las tres cuentas, Caja Fuerte incluida.
+    void openingAsksForTheThreeAccounts()
     {
         CashMovementDialog dialog(Mode::Opening, {});
         dialog.show();
         QVERIFY(find<QDoubleSpinBox>(dialog, "pettyCashOpeningSpin")->isVisible());
         QVERIFY(find<QDoubleSpinBox>(dialog, "bankOpeningSpin")->isVisible());
+        QVERIFY(find<QDoubleSpinBox>(dialog, "safeOpeningSpin")->isVisible());
         QVERIFY(!find<QDoubleSpinBox>(dialog, "amountSpin")->isVisible());
         QVERIFY(!find<QComboBox>(dialog, "sourceCombo")->isVisible());
         find<QDoubleSpinBox>(dialog, "pettyCashOpeningSpin")->setValue(20000.0);
         find<QDoubleSpinBox>(dialog, "bankOpeningSpin")->setValue(100000.55);
+        find<QDoubleSpinBox>(dialog, "safeOpeningSpin")->setValue(5000.0);
         const application::OpeningBalancesDto opening = dialog.opening();
-        QCOMPARE(opening.pettyCashHundredths, qint64(2000000));
-        QCOMPARE(opening.bankHundredths, qint64(10000055));
+        QCOMPARE(opening.pettyCashHundredths, std::optional<qint64>(2000000));
+        QCOMPARE(opening.bankHundredths, std::optional<qint64>(10000055));
+        QCOMPARE(opening.safeHundredths, std::optional<qint64>(500000));
+    }
+
+    // Solo pide las que siguen sin saldo inicial; las demás no van.
+    void openingSkipsTheAccountsAlreadyOpened()
+    {
+        QList<application::CashBalanceDto> state = balances();
+        state[2].opened = false; // Caja Fuerte
+        CashMovementDialog dialog(Mode::Opening, state);
+        dialog.show();
+        QVERIFY(!find<QDoubleSpinBox>(dialog, "pettyCashOpeningSpin")->isVisible());
+        QVERIFY(!find<QDoubleSpinBox>(dialog, "bankOpeningSpin")->isVisible());
+        QVERIFY(find<QDoubleSpinBox>(dialog, "safeOpeningSpin")->isVisible());
+        find<QDoubleSpinBox>(dialog, "safeOpeningSpin")->setValue(0.0);
+        const application::OpeningBalancesDto opening = dialog.opening();
+        QCOMPARE(opening.pettyCashHundredths, std::nullopt);
+        QCOMPARE(opening.bankHundredths, std::nullopt);
+        QCOMPARE(opening.safeHundredths, std::optional<qint64>(0));
     }
 
     // El monto no pasa de lo que hay en el origen, y dice cuánto hay.

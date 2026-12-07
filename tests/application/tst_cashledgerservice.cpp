@@ -49,7 +49,8 @@ private slots:
         QCOMPARE(result.balances.at(0).account, CashAccount::PettyCash);
         QCOMPARE(result.balances.at(1).hundredths, qint64(100));
         QCOMPARE(result.balances.at(2).account, CashAccount::Safe);
-        QVERIFY(result.balances.at(2).opened);
+        // Caja Fuerte también espera su saldo inicial.
+        QVERIFY(!result.balances.at(2).opened);
     }
 
     void sellerIsDeniedWithoutTouchingTheLedger()
@@ -81,6 +82,26 @@ private slots:
         QCOMPARE(service().openBalances({2000000, 0}, admin()).status, Status::Saved);
         QCOMPARE(m_ledger.balance(CashAccount::PettyCash), qint64(2000000));
         QCOMPARE(m_ledger.movements.last().hundredths, qint64(-3000000));
+    }
+
+    // Caja Fuerte se captura como las otras, también después de ellas: solo
+    // se abre lo que sigue sin saldo inicial.
+    void safeIsOpenedLikeTheOthers()
+    {
+        QCOMPARE(service().openBalances({2000000, 10000000, std::nullopt}, admin()).status, Status::Saved);
+        QVERIFY(!m_ledger.accounts.value(CashAccount::Safe).opened);
+
+        QCOMPARE(service().openBalances({std::nullopt, std::nullopt, 500000}, admin()).status,
+                 Status::Saved);
+        QCOMPARE(m_ledger.balance(CashAccount::Safe), qint64(500000));
+        QVERIFY(m_ledger.accounts.value(CashAccount::Safe).opened);
+        QCOMPARE(m_ledger.movements.last().account, CashAccount::Safe);
+        QCOMPARE(m_ledger.movements.last().kind, domain::CashMovementKind::Opening);
+
+        // Ya abiertas las tres, no queda nada que capturar.
+        QCOMPARE(service().openBalances({std::nullopt, std::nullopt, 1}, admin()).status, Status::Conflict);
+        QCOMPARE(service().openBalances({}, admin()).status, Status::Conflict);
+        QCOMPARE(m_ledger.balance(CashAccount::Safe), qint64(500000));
     }
 
     void negativeOpeningIsRejected()

@@ -178,20 +178,20 @@ private slots:
         QCOMPARE(ordered.at(3).account(), CashAccount::Safe);
     }
 
-    void openingIsZeroOrMoreAndNotForTheSafe()
+    // Las tres cuentas, Caja Fuerte incluida, se abren con cero o más.
+    void openingIsZeroOrMore()
     {
         ValidationResult ok;
         CashMovementPolicy::checkOpening(CashAccount::PettyCash, 0, ok);
         CashMovementPolicy::checkOpening(CashAccount::Bank, 10000000, ok);
+        CashMovementPolicy::checkOpening(CashAccount::Safe, 100, ok);
         QVERIFY(ok.isValid());
 
         ValidationResult negative;
         CashMovementPolicy::checkOpening(CashAccount::Bank, -1, negative);
-        QCOMPARE(fieldsOf(negative), QStringList{QStringLiteral("bankOpening")});
-
-        ValidationResult safe;
-        CashMovementPolicy::checkOpening(CashAccount::Safe, 100, safe);
-        QVERIFY(!safe.isValid());
+        CashMovementPolicy::checkOpening(CashAccount::Safe, -1, negative);
+        QCOMPARE(fieldsOf(negative),
+                 (QStringList{QStringLiteral("bankOpening"), QStringLiteral("safeOpening")}));
     }
 
     // No se ingresa más de lo que hay en el origen.

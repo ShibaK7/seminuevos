@@ -26,8 +26,7 @@ public:
     static QString dateField();
     static QString conceptField();
 
-    // Saldo inicial de Caja Chica o Cantidad Banco: cero o más. Caja Fuerte
-    // no tiene: empieza en cero.
+    // Saldo inicial de cualquiera de las tres cuentas: cero o más.
     static void checkOpening(CashAccount account, qint64 hundredths, ValidationResult &result);
 
     // Ingreso a Caja Fuerte: desde Caja Chica o Cantidad Banco, por más de

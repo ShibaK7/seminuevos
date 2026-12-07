@@ -46,8 +46,13 @@ CashMovementDialog::CashMovementDialog(Mode mode, const QList<application::CashB
     const bool opening = mode == Mode::Opening;
     const bool deposit = mode == Mode::Deposit;
     const bool withdrawal = mode == Mode::Withdrawal;
-    ui->movementForm->setRowVisible(ui->pettyCashOpeningSpin, opening);
-    ui->movementForm->setRowVisible(ui->bankOpeningSpin, opening);
+    // Los saldos iniciales: solo de las cuentas que siguen sin capturarlo.
+    for (const domain::CashAccount account : domain::allCashAccounts()) {
+        const bool pending = opening && !isOpened(account);
+        if (pending)
+            m_toOpen << account;
+        ui->movementForm->setRowVisible(openingSpinOf(account), pending);
+    }
     ui->movementForm->setRowVisible(ui->sourceCombo, deposit);
     ui->movementForm->setRowVisible(ui->dateEdit, withdrawal);
     ui->movementForm->setRowVisible(ui->conceptEdit, withdrawal);
@@ -58,8 +63,7 @@ CashMovementDialog::CashMovementDialog(Mode mode, const QList<application::CashB
         setWindowTitle(QStringLiteral("Saldos iniciales"));
         ui->titleLabel->setText(QStringLiteral("Saldos iniciales"));
         ui->hintLabel->setText(QStringLiteral("Lo que hay hoy en cada cuenta. Se captura una sola "
-                                              "vez: después cada operación mueve el saldo. Caja "
-                                              "Fuerte empieza en cero."));
+                                              "vez: después cada operación mueve el saldo."));
         break;
     case Mode::Deposit:
         setWindowTitle(QStringLiteral("Ingresar a Caja Fuerte"));
@@ -99,6 +103,28 @@ qint64 CashMovementDialog::balanceOf(domain::CashAccount account) const
     return 0;
 }
 
+bool CashMovementDialog::isOpened(domain::CashAccount account) const
+{
+    for (const application::CashBalanceDto &balance : m_balances) {
+        if (balance.account == account)
+            return balance.opened;
+    }
+    return false;
+}
+
+QDoubleSpinBox *CashMovementDialog::openingSpinOf(domain::CashAccount account) const
+{
+    switch (account) {
+    case domain::CashAccount::PettyCash:
+        return ui->pettyCashOpeningSpin;
+    case domain::CashAccount::Bank:
+        return ui->bankOpeningSpin;
+    case domain::CashAccount::Safe:
+        return ui->safeOpeningSpin;
+    }
+    return nullptr;
+}
+
 void CashMovementDialog::applyAvailable()
 {
     if (m_mode == Mode::Opening)
@@ -116,9 +142,16 @@ void CashMovementDialog::applyAvailable()
 
 application::OpeningBalancesDto CashMovementDialog::opening() const
 {
+    // Solo las que el formulario ofreció; las demás ya tenían saldo inicial.
     application::OpeningBalancesDto opening;
-    opening.pettyCashHundredths = hundredthsOf(ui->pettyCashOpeningSpin->value());
-    opening.bankHundredths = hundredthsOf(ui->bankOpeningSpin->value());
+    const auto captured = [this](domain::CashAccount account) -> std::optional<qint64> {
+        if (!m_toOpen.contains(account))
+            return std::nullopt;
+        return hundredthsOf(openingSpinOf(account)->value());
+    };
+    opening.pettyCashHundredths = captured(domain::CashAccount::PettyCash);
+    opening.bankHundredths = captured(domain::CashAccount::Bank);
+    opening.safeHundredths = captured(domain::CashAccount::Safe);
     return opening;
 }
 

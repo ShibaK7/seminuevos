@@ -18,7 +18,7 @@ struct CashBalanceDto
 {
     domain::CashAccount account = domain::CashAccount::PettyCash;
     qint64 hundredths = 0;
-    // Si ya se capturó su saldo inicial (Caja Fuerte nace abierta).
+    // Si ya se capturó su saldo inicial.
     bool opened = false;
     // La de su último movimiento; inválida si nunca se movió.
     QDateTime updatedAt;
@@ -50,12 +50,28 @@ struct CashOverviewResult
     QString errorMessage; // en Failed
 };
 
-// Los saldos iniciales, que se capturan una sola vez.
+// Los saldos iniciales, que se capturan una sola vez por cuenta. Solo traen
+// monto las cuentas que se abren ahora (las que seguían sin saldo inicial).
 struct OpeningBalancesDto
 {
-    qint64 pettyCashHundredths = 0;
-    qint64 bankHundredths = 0;
+    std::optional<qint64> pettyCashHundredths;
+    std::optional<qint64> bankHundredths;
+    std::optional<qint64> safeHundredths;
 };
+
+// El saldo inicial capturado para `account`; ninguno si no se abre ahora.
+inline std::optional<qint64> openingOf(const OpeningBalancesDto &openings, domain::CashAccount account)
+{
+    switch (account) {
+    case domain::CashAccount::PettyCash:
+        return openings.pettyCashHundredths;
+    case domain::CashAccount::Bank:
+        return openings.bankHundredths;
+    case domain::CashAccount::Safe:
+        return openings.safeHundredths;
+    }
+    return std::nullopt;
+}
 
 // Ingreso a Caja Fuerte desde Caja Chica o Cantidad Banco.
 struct SafeDepositDto

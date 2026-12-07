@@ -46,9 +46,7 @@ QString CashMovementPolicy::conceptField()
 void CashMovementPolicy::checkOpening(CashAccount account, qint64 hundredths, ValidationResult &result)
 {
     const QString field = openingField(account);
-    if (account == CashAccount::Safe)
-        result.addError(field, QStringLiteral("Caja Fuerte empieza en cero: se llena con ingresos."));
-    else if (hundredths < 0)
+    if (hundredths < 0)
         result.addError(field, QStringLiteral("El saldo inicial no puede ser negativo."));
     else if (hundredths > kMaxHundredths)
         result.addError(field, QStringLiteral("El saldo no puede pasar de $9,999,999,999.99."));

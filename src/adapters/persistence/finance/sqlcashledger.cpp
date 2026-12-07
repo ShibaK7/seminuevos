@@ -184,12 +184,13 @@ WriteOutcome SqlCashLedger::inAdministratorTransaction(
 WriteOutcome SqlCashLedger::open(const application::OpeningBalancesDto &openings, int actorId)
 {
     return inAdministratorTransaction(actorId, [&openings](QSqlDatabase &db) {
-        const QList<std::pair<domain::CashAccount, qint64>> accounts = {
-            {domain::CashAccount::PettyCash, openings.pettyCashHundredths},
-            {domain::CashAccount::Bank, openings.bankHundredths},
-        };
         QList<domain::CashMovement> movements;
-        for (const auto &[account, hundredths] : accounts) {
+        // En el orden fijo de las cuentas, como todo lo que las toca.
+        for (const domain::CashAccount account : domain::allCashAccounts()) {
+            const std::optional<qint64> captured = application::openingOf(openings, account);
+            if (!captured)
+                continue;
+            const qint64 hundredths = *captured;
             // Solo si sigue cerrada: si otro administrador la abrió mientras
             // tanto, no se captura dos veces. Devuelve lo que ya tiene: lo
             // que las operaciones metieron antes de abrirla.

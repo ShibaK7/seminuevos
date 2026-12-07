@@ -127,7 +127,7 @@ void CashBalancesWidget::showBalances(const QList<application::CashBalanceDto> &
         amountLabelOf(account)->setText(pesos(balance.hundredths));
         // La base guarda la hora en UTC.
         updatedLabelOf(account)->setText(
-            !balance.opened && account != domain::CashAccount::Safe
+            !balance.opened
                 ? QStringLiteral("Sin saldo inicial")
             : balance.updatedAt.isValid()
                 ? QStringLiteral("Actualizado el %1")
@@ -144,12 +144,11 @@ void CashBalancesWidget::applyButtons()
     qint64 sources = 0;
     qint64 safe = 0;
     for (const application::CashBalanceDto &balance : std::as_const(m_balances)) {
+        missingOpening = missingOpening || !balance.opened;
         if (balance.account == domain::CashAccount::Safe)
             safe = balance.hundredths;
-        else {
+        else
             sources += balance.hundredths;
-            missingOpening = missingOpening || !balance.opened;
-        }
     }
     // Hasta que se lean, no se ofrece nada.
     const bool loaded = !m_balances.isEmpty();
@@ -245,10 +244,20 @@ void CashBalancesWidget::askSafeWithdrawal(qint64 availableHundredths)
 bool CashBalancesWidget::confirmOpening(const application::OpeningBalancesDto &openings)
 {
     QWidget *parent = m_form ? static_cast<QWidget *>(m_form.data()) : this;
+    // "Caja Chica con $X, Cantidad Banco con $Y y Caja Fuerte con $Z", solo
+    // con las que se capturan.
+    QStringList captured;
+    for (const domain::CashAccount account : domain::allCashAccounts()) {
+        if (const std::optional<qint64> hundredths = application::openingOf(openings, account))
+            captured << QStringLiteral("%1 con %2").arg(domain::displayLabel(account), pesos(*hundredths));
+    }
+    const QString last = captured.isEmpty() ? QString() : captured.takeLast();
+    const QString accounts =
+        captured.isEmpty() ? last : QStringLiteral("%1 y %2").arg(captured.join(QStringLiteral(", ")), last);
     const QString question =
-        QStringLiteral("¿Capturar Caja Chica con %1 y Cantidad Banco con %2?\n\nLos saldos iniciales "
-                       "se capturan una sola vez: después solo los mueven las operaciones.")
-            .arg(pesos(openings.pettyCashHundredths), pesos(openings.bankHundredths));
+        QStringLiteral("¿Capturar %1?\n\nLos saldos iniciales se capturan una sola vez: después "
+                       "solo los mueven las operaciones.")
+            .arg(accounts);
     return QMessageBox::question(parent, QStringLiteral("Saldos iniciales"), question,
                                  QMessageBox::Yes | QMessageBox::No, QMessageBox::No)
            == QMessageBox::Yes;
