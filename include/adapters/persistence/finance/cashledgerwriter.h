@@ -23,9 +23,17 @@ class QSqlDatabase;
 // vez, y CashFlowRules::inApplyOrder fija el orden entre cuentas.
 namespace cashledger {
 
+// Quien tiene la sesión abierta. La app tiene una sola por ejecución y
+// CompositionRoot la fija al entrar. Un movimiento que no dice quién lo hizo
+// (los que causan las compras, ventas, mantenimientos y gastos) queda a su
+// nombre en la bitácora.
+void setSessionUser(std::optional<int> userId);
+std::optional<int> sessionUser();
+
 // Con qué se relaciona el movimiento (todo opcional).
 struct References
 {
+    // Quién lo hizo; sin él, el de la sesión (sessionUser).
     std::optional<int> userId;
     std::optional<int> vehicleFolio;
     std::optional<int> saleFolio;

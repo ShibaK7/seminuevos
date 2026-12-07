@@ -100,6 +100,21 @@ QList<CashMovement> CashFlowRules::forExpense(PaymentMethod method, qint64 total
     return outflowOf(method, totalHundredths, CashMovementKind::Expense, concept, date);
 }
 
+QList<CashMovement> CashFlowRules::forSafeWithdrawal(std::optional<CashAccount> destination,
+                                                     qint64 hundredths, const QString &concept,
+                                                     const QDate &date)
+{
+    if (!destination) {
+        return {CashMovement::outflow(CashAccount::Safe, hundredths, CashMovementKind::Withdrawal,
+                                      concept, date)};
+    }
+    return {CashMovement::outflow(CashAccount::Safe, hundredths, CashMovementKind::Transfer,
+                                  QStringLiteral("A %1: %2").arg(displayLabel(*destination), concept),
+                                  date),
+            CashMovement::inflow(*destination, hundredths, CashMovementKind::Transfer,
+                                 QStringLiteral("Desde Caja Fuerte: %1").arg(concept), date)};
+}
+
 QList<CashMovement> CashFlowRules::inApplyOrder(QList<CashMovement> movements)
 {
     std::stable_sort(movements.begin(), movements.end(),

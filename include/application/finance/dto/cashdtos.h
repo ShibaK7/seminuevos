@@ -18,7 +18,7 @@ struct CashBalanceDto
 {
     domain::CashAccount account = domain::CashAccount::PettyCash;
     qint64 hundredths = 0;
-    // Si ya se capturó su saldo inicial (Caja Fuerte nace abierta).
+    // Si ya se capturó su saldo inicial.
     bool opened = false;
     // La de su último movimiento; inválida si nunca se movió.
     QDateTime updatedAt;
@@ -35,7 +35,9 @@ struct CashMovementDto
     QString concept;
     QDate date;
     QDateTime createdAt;
-    // Quien lo capturó en Configuraciones; vacío si lo causó una operación.
+    // Quien lo hizo: quien lo capturó en Configuraciones o quien tenía la
+    // sesión cuando una operación lo causó. Vacío en movimientos de antes de
+    // que se anotara.
     QString userName;
 };
 
@@ -50,12 +52,28 @@ struct CashOverviewResult
     QString errorMessage; // en Failed
 };
 
-// Los saldos iniciales, que se capturan una sola vez.
+// Los saldos iniciales, que se capturan una sola vez por cuenta. Solo traen
+// monto las cuentas que se abren ahora (las que seguían sin saldo inicial).
 struct OpeningBalancesDto
 {
-    qint64 pettyCashHundredths = 0;
-    qint64 bankHundredths = 0;
+    std::optional<qint64> pettyCashHundredths;
+    std::optional<qint64> bankHundredths;
+    std::optional<qint64> safeHundredths;
 };
+
+// El saldo inicial capturado para `account`; ninguno si no se abre ahora.
+inline std::optional<qint64> openingOf(const OpeningBalancesDto &openings, domain::CashAccount account)
+{
+    switch (account) {
+    case domain::CashAccount::PettyCash:
+        return openings.pettyCashHundredths;
+    case domain::CashAccount::Bank:
+        return openings.bankHundredths;
+    case domain::CashAccount::Safe:
+        return openings.safeHundredths;
+    }
+    return std::nullopt;
+}
 
 // Ingreso a Caja Fuerte desde Caja Chica o Cantidad Banco.
 struct SafeDepositDto
@@ -64,12 +82,15 @@ struct SafeDepositDto
     qint64 hundredths = 0;
 };
 
-// Retiro de Caja Fuerte: cuándo salió, el concepto y cuánto.
+// Salida de Caja Fuerte: cuándo salió, el concepto, cuánto y a dónde va.
 struct SafeWithdrawalDto
 {
     QDate date;
     QString concept;
     qint64 hundredths = 0;
+    // Caja Chica o Cantidad Banco si el dinero regresa a ellas; ninguna si
+    // sale del negocio (salida extraordinaria).
+    std::optional<domain::CashAccount> destination;
 };
 
 struct CashWriteResult

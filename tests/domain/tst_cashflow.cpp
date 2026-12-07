@@ -178,20 +178,20 @@ private slots:
         QCOMPARE(ordered.at(3).account(), CashAccount::Safe);
     }
 
-    void openingIsZeroOrMoreAndNotForTheSafe()
+    // Las tres cuentas, Caja Fuerte incluida, se abren con cero o más.
+    void openingIsZeroOrMore()
     {
         ValidationResult ok;
         CashMovementPolicy::checkOpening(CashAccount::PettyCash, 0, ok);
         CashMovementPolicy::checkOpening(CashAccount::Bank, 10000000, ok);
+        CashMovementPolicy::checkOpening(CashAccount::Safe, 100, ok);
         QVERIFY(ok.isValid());
 
         ValidationResult negative;
         CashMovementPolicy::checkOpening(CashAccount::Bank, -1, negative);
-        QCOMPARE(fieldsOf(negative), QStringList{QStringLiteral("bankOpening")});
-
-        ValidationResult safe;
-        CashMovementPolicy::checkOpening(CashAccount::Safe, 100, safe);
-        QVERIFY(!safe.isValid());
+        CashMovementPolicy::checkOpening(CashAccount::Safe, -1, negative);
+        QCOMPARE(fieldsOf(negative),
+                 (QStringList{QStringLiteral("bankOpening"), QStringLiteral("safeOpening")}));
     }
 
     // No se ingresa más de lo que hay en el origen.
@@ -219,18 +219,42 @@ private slots:
     void withdrawalNeedsWhenWhatAndHowMuch()
     {
         ValidationResult ok;
-        CashMovementPolicy::checkSafeWithdrawal(kToday, kToday, QStringLiteral("Pago de nómina"), 500, 500, ok);
+        CashMovementPolicy::checkSafeWithdrawal(kToday, kToday, QStringLiteral("Pago de nómina"), 500, 500,
+                                                std::nullopt, ok);
         QVERIFY(ok.isValid());
 
         ValidationResult bad;
-        CashMovementPolicy::checkSafeWithdrawal(kToday.addDays(1), kToday, QStringLiteral("  "), 501, 500, bad);
+        CashMovementPolicy::checkSafeWithdrawal(kToday.addDays(1), kToday, QStringLiteral("  "), 501, 500,
+                                                std::nullopt, bad);
         QCOMPARE(fieldsOf(bad), (QStringList{QStringLiteral("date"), QStringLiteral("concept"),
                                              QStringLiteral("amount")}));
 
         ValidationResult longConcept;
         CashMovementPolicy::checkSafeWithdrawal(kToday, kToday, QString(201, QLatin1Char('x')), 1, 500,
-                                                longConcept);
+                                                std::nullopt, longConcept);
         QCOMPARE(fieldsOf(longConcept), QStringList{QStringLiteral("concept")});
+    }
+
+    // El dinero puede regresar a Caja Chica o a Cantidad Banco, con los
+    // mismos datos; a Caja Fuerte misma, no.
+    void withdrawalCanReturnToTheOtherAccounts()
+    {
+        for (const CashAccount destination : {CashAccount::PettyCash, CashAccount::Bank}) {
+            ValidationResult ok;
+            CashMovementPolicy::checkSafeWithdrawal(kToday, kToday, QStringLiteral("Cambio"), 500, 500,
+                                                    destination, ok);
+            QVERIFY(ok.isValid());
+        }
+        ValidationResult toItself;
+        CashMovementPolicy::checkSafeWithdrawal(kToday, kToday, QStringLiteral("Cambio"), 500, 500,
+                                                CashAccount::Safe, toItself);
+        QCOMPARE(fieldsOf(toItself), QStringList{QStringLiteral("destination")});
+
+        // También regresa solo lo que hay en Caja Fuerte.
+        ValidationResult tooMuch;
+        CashMovementPolicy::checkSafeWithdrawal(kToday, kToday, QStringLiteral("Cambio"), 501, 500,
+                                                CashAccount::PettyCash, tooMuch);
+        QCOMPARE(fieldsOf(tooMuch), QStringList{QStringLiteral("amount")});
     }
 };
 

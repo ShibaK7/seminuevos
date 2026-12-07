@@ -198,6 +198,13 @@ private slots:
         m_cash.setBalance(domain::CashAccount::Bank, 0);
         open();
         QCOMPARE(find<QLabel>("pettyCashAmount")->text(), QStringLiteral("$20,000.00"));
+        // Falta Caja Fuerte, que se captura igual que las otras.
+        QCOMPARE(find<QLabel>("safeUpdated")->text(), QStringLiteral("Sin saldo inicial"));
+        QVERIFY(find<QPushButton>("openingButton")->isVisible());
+
+        m_view.reset();
+        m_cash.setBalance(domain::CashAccount::Safe, 0);
+        open();
         QVERIFY(!find<QPushButton>("openingButton")->isVisible());
         QVERIFY(find<QPushButton>("depositButton")->isEnabled());
         QVERIFY(!find<QPushButton>("withdrawButton")->isEnabled());

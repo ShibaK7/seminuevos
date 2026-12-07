@@ -323,8 +323,8 @@ CREATE TABLE global_configurations (
 --   UPDATE cash_accounts SET balance = balance + :monto
 --    WHERE account = :cuenta AND balance + :monto >= 0
 -- en la misma transacción que la operación que lo causa: si no hay saldo,
--- no se guarda ninguna de las dos. Caja Chica y Banco se abren una vez con
--- su saldo inicial; Caja Fuerte nace abierta en cero.
+-- no se guarda ninguna de las dos. Cada cuenta se abre una vez con su saldo
+-- inicial.
 -- (SchemaUpgrade crea lo mismo en las bases que ya existían.)
 CREATE TABLE cash_accounts (
     account VARCHAR(20) PRIMARY KEY CHECK (account IN ('Caja Chica', 'Banco', 'Caja Fuerte')),
@@ -336,7 +336,7 @@ CREATE TABLE cash_accounts (
 INSERT INTO cash_accounts (account, opened) VALUES
 ('Caja Chica', FALSE),
 ('Banco', FALSE),
-('Caja Fuerte', TRUE);
+('Caja Fuerte', FALSE);
 
 -- Une las dos patas de un traspaso (sale de una cuenta, entra a otra).
 CREATE SEQUENCE cash_transfer_seq;
