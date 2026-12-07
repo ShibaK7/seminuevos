@@ -439,6 +439,46 @@ private slots:
                  qint64(0));
     }
 
+    // Lo que mueve una operación de un módulo (una compra, un gasto) queda a
+    // nombre de quien tiene la sesión; lo que dice quién lo hizo, a su nombre.
+    void moduleMovementsBelongToTheSessionUser()
+    {
+        openWith(100000, 0);
+        cashledger::setSessionUser(m_adminId);
+        const auto purchase = [this](const cashledger::References &references) {
+            ConnectionPool::Handle handle = m_pool->acquire();
+            QSqlDatabase &db = handle.database();
+            QVERIFY(db.transaction());
+            const auto applied = cashledger::applyMovements(
+                db,
+                {domain::CashMovement::outflow(CashAccount::PettyCash, 100, domain::CashMovementKind::Purchase,
+                                               QStringLiteral("Compra"), QDate::currentDate())},
+                references);
+            QCOMPARE(applied.status, cashledger::ApplyOutcome::Status::Applied);
+            QVERIFY(db.commit());
+        };
+        purchase({});
+        cashledger::References bySeller;
+        bySeller.userId = m_sellerId;
+        purchase(bySeller);
+        cashledger::setSessionUser(std::nullopt);
+        purchase({});
+
+        QCOMPARE(scalar(QStringLiteral("SELECT count(*) FROM cash_movements WHERE kind = 'Compra' "
+                                       "AND user_id = %1").arg(m_adminId)),
+                 qint64(1));
+        QCOMPARE(scalar(QStringLiteral("SELECT count(*) FROM cash_movements WHERE kind = 'Compra' "
+                                       "AND user_id = %1").arg(m_sellerId)),
+                 qint64(1));
+        QCOMPARE(scalar(QStringLiteral("SELECT count(*) FROM cash_movements WHERE kind = 'Compra' "
+                                       "AND user_id IS NULL")),
+                 qint64(1));
+        // La apertura, a nombre de quien la capturó aunque no haya sesión.
+        QCOMPARE(scalar(QStringLiteral("SELECT count(*) FROM cash_movements WHERE kind = 'Apertura' "
+                                       "AND user_id = %1").arg(m_adminId)),
+                 qint64(1));
+    }
+
     // Dos sesiones sobre la misma cuenta: la segunda espera a la primera y
     // decide con el saldo que dejó, así que nunca queda en negativo.
     void concurrentOutflowsNeverOverdraw()

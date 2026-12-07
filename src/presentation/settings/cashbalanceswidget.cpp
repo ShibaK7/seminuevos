@@ -179,7 +179,7 @@ void CashBalancesWidget::showMovements(const QList<application::CashMovementDto>
                                     cell(movement.hundredths > 0 ? pesos(movement.hundredths) : QString(), right));
         ui->movementsTable->setItem(row, OutflowColumn,
                                     cell(movement.hundredths < 0 ? pesos(-movement.hundredths) : QString(), right));
-        // Sin usuario: lo movió una operación (una compra, una venta).
+        // Sin usuario: un movimiento de antes de que se anotara quién lo hizo.
         ui->movementsTable->setItem(row, UserColumn,
                                     cell(movement.userName.isEmpty() ? QStringLiteral("—") : movement.userName));
     }

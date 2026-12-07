@@ -35,7 +35,9 @@ struct CashMovementDto
     QString concept;
     QDate date;
     QDateTime createdAt;
-    // Quien lo capturó en Configuraciones; vacío si lo causó una operación.
+    // Quien lo hizo: quien lo capturó en Configuraciones o quien tenía la
+    // sesión cuando una operación lo causó. Vacío en movimientos de antes de
+    // que se anotara.
     QString userName;
 };
 

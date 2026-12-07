@@ -184,7 +184,7 @@ WriteOutcome SqlCashLedger::inAdministratorTransaction(
 
 WriteOutcome SqlCashLedger::open(const application::OpeningBalancesDto &openings, int actorId)
 {
-    return inAdministratorTransaction(actorId, [&openings](QSqlDatabase &db) {
+    return inAdministratorTransaction(actorId, [&openings, actorId](QSqlDatabase &db) {
         QList<domain::CashMovement> movements;
         // En el orden fijo de las cuentas, como todo lo que las toca.
         for (const domain::CashAccount account : domain::allCashAccounts()) {
@@ -217,6 +217,7 @@ WriteOutcome SqlCashLedger::open(const application::OpeningBalancesDto &openings
                                                            QDate::currentDate());
         }
         cashledger::References references;
+        references.userId = actorId;
         return fromApply(cashledger::applyMovements(db, movements, references));
     });
 }
