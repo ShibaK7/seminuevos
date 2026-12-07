@@ -51,7 +51,6 @@
 #include "presentation/shell/mainwindow.h"
 
 // Configuraciones (US-07.1).
-#include "adapters/persistence/finance/cashledgerwriter.h"
 #include "adapters/persistence/finance/sqlcashledger.h"
 #include "adapters/persistence/settings/sqlsettingsrepository.h"
 #include "adapters/persistence/settings/sqluseraccountrepository.h"
@@ -335,9 +334,6 @@ void CompositionRoot::showMain(const application::SessionDto &session)
         mainWindow->setAttribute(Qt::WA_DeleteOnClose);
         connect(mainWindow, &QObject::destroyed, qApp, &QCoreApplication::quit);
         mainWindow->setSession(session);
-        // Lo que muevan las operaciones de los módulos en las cuentas de
-        // dinero queda a nombre de quien entró.
-        cashledger::setSessionUser(session.userId);
 
         auto &saleDetails = mainWindow->saleWizardView().detailsView();
         auto &saleWizard = mainWindow->saleWizardView();

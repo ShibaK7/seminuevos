@@ -3,7 +3,6 @@
 #include "adapters/persistence/connectionpool.h"
 #include "adapters/persistence/finance/cashledgerwriter.h"
 #include "adapters/persistence/settings/activeadministrator.h"
-#include "domain/finance/rules/cashflowrules.h"
 
 #include <QSqlError>
 #include <QSqlQuery>
@@ -184,14 +183,13 @@ WriteOutcome SqlCashLedger::inAdministratorTransaction(
 
 WriteOutcome SqlCashLedger::open(const application::OpeningBalancesDto &openings, int actorId)
 {
-    return inAdministratorTransaction(actorId, [&openings, actorId](QSqlDatabase &db) {
+    return inAdministratorTransaction(actorId, [&openings](QSqlDatabase &db) {
+        const QList<std::pair<domain::CashAccount, qint64>> accounts = {
+            {domain::CashAccount::PettyCash, openings.pettyCashHundredths},
+            {domain::CashAccount::Bank, openings.bankHundredths},
+        };
         QList<domain::CashMovement> movements;
-        // En el orden fijo de las cuentas, como todo lo que las toca.
-        for (const domain::CashAccount account : domain::allCashAccounts()) {
-            const std::optional<qint64> captured = application::openingOf(openings, account);
-            if (!captured)
-                continue;
-            const qint64 hundredths = *captured;
+        for (const auto &[account, hundredths] : accounts) {
             // Solo si sigue cerrada: si otro administrador la abrió mientras
             // tanto, no se captura dos veces. Devuelve lo que ya tiene: lo
             // que las operaciones metieron antes de abrirla.
@@ -217,7 +215,6 @@ WriteOutcome SqlCashLedger::open(const application::OpeningBalancesDto &openings
                                                            QDate::currentDate());
         }
         cashledger::References references;
-        references.userId = actorId;
         return fromApply(cashledger::applyMovements(db, movements, references));
     });
 }
@@ -253,17 +250,11 @@ WriteOutcome SqlCashLedger::withdrawFromSafe(const application::SafeWithdrawalDt
     return inAdministratorTransaction(actorId, [&withdrawal, actorId](QSqlDatabase &db) {
         cashledger::References references;
         references.userId = actorId;
-        // Si regresa a otra cuenta, sus dos patas van unidas como traspaso.
-        if (withdrawal.destination) {
-            QString error;
-            references.transferId = cashledger::nextTransferId(db, &error);
-            if (!references.transferId)
-                return failed(error);
-        }
         return fromApply(cashledger::applyMovements(
             db,
-            domain::CashFlowRules::forSafeWithdrawal(withdrawal.destination, withdrawal.hundredths,
-                                                     withdrawal.concept, withdrawal.date),
+            {domain::CashMovement::outflow(domain::CashAccount::Safe, withdrawal.hundredths,
+                                           domain::CashMovementKind::Withdrawal, withdrawal.concept,
+                                           withdrawal.date)},
             references));
     });
 }

@@ -128,7 +128,7 @@ private:
         return query.value(0).toInt();
     }
 
-    // Abre Caja Chica y Banco con estos saldos (Caja Fuerte sigue sin abrir).
+    // Abre Caja Chica y Banco con estos saldos (Caja Fuerte en cero).
     void openWith(qint64 pettyCash, qint64 bank)
     {
         SqlCashLedger ledger(*m_pool);
@@ -197,7 +197,7 @@ private slots:
     {
         QVERIFY(exec(QStringLiteral("DELETE FROM cash_movements")));
         QVERIFY(exec(QStringLiteral("UPDATE cash_accounts SET balance = 0, updated_at = NULL, "
-                                    "opened = FALSE")));
+                                    "opened = (account = 'Caja Fuerte')")));
     }
 
     // En una base de antes, SchemaUpgrade crea las dos tablas con sus tres
@@ -212,49 +212,8 @@ private slots:
             QVERIFY2(upgrade.ok, qPrintable(upgrade.errorMessage));
         }
         QCOMPARE(scalar(QStringLiteral("SELECT count(*) FROM cash_accounts")), qint64(3));
-        QCOMPARE(scalar(QStringLiteral("SELECT count(*) FROM cash_accounts WHERE opened")), qint64(0));
-        QCOMPARE(scalar(QStringLiteral("SELECT count(*) FROM cash_movements")), qint64(0));
-    }
-
-    // Caja Fuerte nacía abierta en cero. En una base de entonces, si nadie la
-    // ha tocado vuelve a quedar por capturar; si ya se movió o se abrió a
-    // mano, se queda como está.
-    void schemaUpgradeLetsAnUntouchedSafeBeOpened()
-    {
-        const auto upgrade = [this] {
-            ConnectionPool::Handle handle = m_pool->acquire();
-            const SchemaUpgrade::Result result = SchemaUpgrade::run(handle.database());
-            QVERIFY2(result.ok, qPrintable(result.errorMessage));
-        };
-        QVERIFY(exec(QStringLiteral("UPDATE cash_accounts SET opened = TRUE WHERE account = 'Caja Fuerte'")));
-        upgrade();
-        QCOMPARE(scalar(QStringLiteral("SELECT count(*) FROM cash_accounts WHERE opened")), qint64(0));
-
-        // Abierta en cero a mano: no hay movimiento, pero ya no se reabre.
-        SqlCashLedger ledger(*m_pool);
-        QCOMPARE(ledger.open({std::nullopt, std::nullopt, 0}, m_adminId).status, WriteStatus::Ok);
-        upgrade();
         QCOMPARE(scalar(QStringLiteral("SELECT count(*) FROM cash_accounts WHERE opened")), qint64(1));
         QCOMPARE(scalar(QStringLiteral("SELECT count(*) FROM cash_movements")), qint64(0));
-    }
-
-    // Caja Fuerte se abre con su saldo inicial, también después de las otras.
-    void safeIsOpenedWithItsBalance()
-    {
-        openWith(2000000, 10000000);
-        SqlCashLedger ledger(*m_pool);
-        QCOMPARE(ledger.open({std::nullopt, std::nullopt, 750000}, m_adminId).status, WriteStatus::Ok);
-        QCOMPARE(balance(CashAccount::Safe), qint64(750000));
-        QCOMPARE(balance(CashAccount::PettyCash), qint64(2000000));
-        QCOMPARE(scalar(QStringLiteral("SELECT count(*) FROM cash_movements WHERE kind = 'Apertura' "
-                                       "AND account = 'Caja Fuerte'")),
-                 qint64(1));
-        QCOMPARE(ledger.open({std::nullopt, std::nullopt, 1}, m_adminId).status, WriteStatus::AlreadyOpened);
-        // Todo o nada: si una ya estaba abierta, la otra tampoco se abre.
-        QVERIFY(exec(QStringLiteral("UPDATE cash_accounts SET opened = FALSE WHERE account = 'Banco'")));
-        QCOMPARE(ledger.open({std::nullopt, 5, 1}, m_adminId).status, WriteStatus::AlreadyOpened);
-        QCOMPARE(scalar(QStringLiteral("SELECT count(*) FROM cash_accounts WHERE NOT opened")), qint64(1));
-        QCOMPARE(balance(CashAccount::Bank), qint64(10000000));
     }
 
     // Dos apps que arrancan a la vez sobre una base vieja: las dos abren, y
@@ -380,43 +339,13 @@ private slots:
         QCOMPARE(movements.first().hundredths, qint64(-100000));
     }
 
-    // Lo que regresa de Caja Fuerte a Cantidad Banco es un traspaso: las dos
-    // patas con la misma fecha, quien lo hizo y unidas por su transfer_id.
-    void withdrawalCanReturnToAnotherAccount()
-    {
-        openWith(500000, 0);
-        SqlCashLedger ledger(*m_pool);
-        QCOMPARE(ledger.depositToSafe({CashAccount::PettyCash, 300000}, m_adminId).status, WriteStatus::Ok);
-        const QDate when(2026, 12, 1);
-        QCOMPARE(ledger.withdrawFromSafe({when, QStringLiteral("Depósito al banco"), 120000, CashAccount::Bank},
-                                         m_adminId)
-                     .status,
-                 WriteStatus::Ok);
-        QCOMPARE(balance(CashAccount::Safe), qint64(180000));
-        QCOMPARE(balance(CashAccount::Bank), qint64(120000));
-        QCOMPARE(scalar(QStringLiteral("SELECT count(DISTINCT transfer_id) FROM cash_movements "
-                                       "WHERE occurred_on = DATE '2026-12-01' AND kind = 'Traspaso' "
-                                       "AND user_id IS NOT NULL")),
-                 qint64(1));
-        QCOMPARE(scalar(QStringLiteral("SELECT count(*) FROM cash_movements WHERE occurred_on = DATE '2026-12-01'")),
-                 qint64(2));
-
-        // Sin saldo en Caja Fuerte no regresa nada, ni a medias.
-        QCOMPARE(ledger.withdrawFromSafe({when, QStringLiteral("Otra vez"), 180001, CashAccount::PettyCash},
-                                         m_adminId)
-                     .status,
-                 WriteStatus::Insufficient);
-        QCOMPARE(balance(CashAccount::PettyCash), qint64(200000));
-        QCOMPARE(balance(CashAccount::Safe), qint64(180000));
-    }
-
     // Quien ya no es Administrador activo no mueve nada.
     void onlyAnActiveAdministratorWrites()
     {
         SqlCashLedger ledger(*m_pool);
         QCOMPARE(ledger.open({100, 100}, m_sellerId).status, WriteStatus::ActorNotAllowed);
         QCOMPARE(balance(CashAccount::PettyCash), qint64(0));
-        QCOMPARE(scalar(QStringLiteral("SELECT count(*) FROM cash_accounts WHERE opened")), qint64(0));
+        QCOMPARE(scalar(QStringLiteral("SELECT count(*) FROM cash_accounts WHERE opened")), qint64(1));
     }
 
     // El ayudante corre dentro de la transacción de quien llama: si esa se
@@ -437,46 +366,6 @@ private slots:
         QCOMPARE(balance(CashAccount::PettyCash), qint64(100000));
         QCOMPARE(scalar(QStringLiteral("SELECT count(*) FROM cash_movements WHERE kind = 'Compra'")),
                  qint64(0));
-    }
-
-    // Lo que mueve una operación de un módulo (una compra, un gasto) queda a
-    // nombre de quien tiene la sesión; lo que dice quién lo hizo, a su nombre.
-    void moduleMovementsBelongToTheSessionUser()
-    {
-        openWith(100000, 0);
-        cashledger::setSessionUser(m_adminId);
-        const auto purchase = [this](const cashledger::References &references) {
-            ConnectionPool::Handle handle = m_pool->acquire();
-            QSqlDatabase &db = handle.database();
-            QVERIFY(db.transaction());
-            const auto applied = cashledger::applyMovements(
-                db,
-                {domain::CashMovement::outflow(CashAccount::PettyCash, 100, domain::CashMovementKind::Purchase,
-                                               QStringLiteral("Compra"), QDate::currentDate())},
-                references);
-            QCOMPARE(applied.status, cashledger::ApplyOutcome::Status::Applied);
-            QVERIFY(db.commit());
-        };
-        purchase({});
-        cashledger::References bySeller;
-        bySeller.userId = m_sellerId;
-        purchase(bySeller);
-        cashledger::setSessionUser(std::nullopt);
-        purchase({});
-
-        QCOMPARE(scalar(QStringLiteral("SELECT count(*) FROM cash_movements WHERE kind = 'Compra' "
-                                       "AND user_id = %1").arg(m_adminId)),
-                 qint64(1));
-        QCOMPARE(scalar(QStringLiteral("SELECT count(*) FROM cash_movements WHERE kind = 'Compra' "
-                                       "AND user_id = %1").arg(m_sellerId)),
-                 qint64(1));
-        QCOMPARE(scalar(QStringLiteral("SELECT count(*) FROM cash_movements WHERE kind = 'Compra' "
-                                       "AND user_id IS NULL")),
-                 qint64(1));
-        // La apertura, a nombre de quien la capturó aunque no haya sesión.
-        QCOMPARE(scalar(QStringLiteral("SELECT count(*) FROM cash_movements WHERE kind = 'Apertura' "
-                                       "AND user_id = %1").arg(m_adminId)),
-                 qint64(1));
     }
 
     // Dos sesiones sobre la misma cuenta: la segunda espera a la primera y

@@ -7,15 +7,9 @@
 #include <QSqlQuery>
 #include <QVariant>
 
-#include <atomic>
-
 namespace cashledger {
 
 namespace {
-
-// -1: nadie ha entrado. Atómico porque los repositorios escriben desde los
-// hilos de trabajo.
-std::atomic<int> g_sessionUser{-1};
 
 QVariant nullable(const std::optional<int> &value)
 {
@@ -31,17 +25,6 @@ ApplyOutcome failed(const QString &message)
 }
 
 } // namespace
-
-void setSessionUser(std::optional<int> userId)
-{
-    g_sessionUser.store(userId ? *userId : -1);
-}
-
-std::optional<int> sessionUser()
-{
-    const int userId = g_sessionUser.load();
-    return userId > 0 ? std::optional<int>(userId) : std::nullopt;
-}
 
 std::optional<qint64> balanceOf(QSqlDatabase &db, domain::CashAccount account, QString *error)
 {
@@ -102,8 +85,7 @@ ApplyOutcome applyMovements(QSqlDatabase &db, const QList<domain::CashMovement> 
         insert.bindValue(QStringLiteral(":concept"), movement.concept());
         insert.bindValue(QStringLiteral(":date"),
                          movement.date().isValid() ? movement.date() : QDate::currentDate());
-        insert.bindValue(QStringLiteral(":user"),
-                         nullable(references.userId ? references.userId : sessionUser()));
+        insert.bindValue(QStringLiteral(":user"), nullable(references.userId));
         insert.bindValue(QStringLiteral(":transfer"), nullable(references.transferId));
         insert.bindValue(QStringLiteral(":vehicle"), nullable(references.vehicleFolio));
         insert.bindValue(QStringLiteral(":sale"), nullable(references.saleFolio));

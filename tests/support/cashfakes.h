@@ -6,7 +6,6 @@
 // dependan de ellas.
 
 #include "application/finance/ports/cashledger.h"
-#include "domain/finance/rules/cashflowrules.h"
 
 #include <QMap>
 #include <QSet>
@@ -36,6 +35,7 @@ public:
         for (const domain::CashAccount account : domain::allCashAccounts()) {
             application::CashBalanceDto balance;
             balance.account = account;
+            balance.opened = account == domain::CashAccount::Safe;
             accounts.insert(account, balance);
         }
     }
@@ -74,18 +74,17 @@ public:
         WriteOutcome outcome = check(actorId);
         if (outcome.status != WriteOutcome::Status::Ok)
             return outcome;
-        for (const domain::CashAccount account : domain::allCashAccounts()) {
-            if (application::openingOf(openings, account) && accounts[account].opened)
-                return status(WriteOutcome::Status::AlreadyOpened);
-        }
+        if (accounts[domain::CashAccount::PettyCash].opened || accounts[domain::CashAccount::Bank].opened)
+            return status(WriteOutcome::Status::AlreadyOpened);
+        accounts[domain::CashAccount::PettyCash].opened = true;
+        accounts[domain::CashAccount::Bank].opened = true;
         // Como el adaptador: el saldo queda en lo capturado.
         QList<domain::CashMovement> opening;
-        for (const domain::CashAccount account : domain::allCashAccounts()) {
-            const std::optional<qint64> captured = application::openingOf(openings, account);
-            if (!captured)
-                continue;
-            accounts[account].opened = true;
-            const qint64 difference = *captured - accounts[account].hundredths;
+        const QList<std::pair<domain::CashAccount, qint64>> captured = {
+            {domain::CashAccount::PettyCash, openings.pettyCashHundredths},
+            {domain::CashAccount::Bank, openings.bankHundredths}};
+        for (const auto &[account, hundredths] : captured) {
+            const qint64 difference = hundredths - accounts[account].hundredths;
             if (difference > 0)
                 opening << domain::CashMovement::inflow(account, difference, domain::CashMovementKind::Opening,
                                                         QStringLiteral("Saldo inicial"), now.date());
@@ -115,8 +114,9 @@ public:
         WriteOutcome outcome = check(actorId);
         if (outcome.status != WriteOutcome::Status::Ok)
             return outcome;
-        return apply(domain::CashFlowRules::forSafeWithdrawal(withdrawal.destination, withdrawal.hundredths,
-                                                              withdrawal.concept, withdrawal.date),
+        return apply({domain::CashMovement::outflow(domain::CashAccount::Safe, withdrawal.hundredths,
+                                                    domain::CashMovementKind::Withdrawal, withdrawal.concept,
+                                                    withdrawal.date)},
                      actorId);
     }
 

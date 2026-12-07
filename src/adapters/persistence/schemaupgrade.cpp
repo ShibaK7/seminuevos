@@ -54,7 +54,7 @@ bool createCashLedger(QSqlDatabase &db, QString *error)
             " opened BOOLEAN NOT NULL DEFAULT FALSE,"
             " updated_at TIMESTAMP)"),
         QStringLiteral("INSERT INTO cash_accounts (account, opened) VALUES "
-                       "('Caja Chica', FALSE), ('Banco', FALSE), ('Caja Fuerte', FALSE) "
+                       "('Caja Chica', FALSE), ('Banco', FALSE), ('Caja Fuerte', TRUE) "
                        "ON CONFLICT (account) DO NOTHING"),
         QStringLiteral("CREATE SEQUENCE IF NOT EXISTS cash_transfer_seq"),
         QStringLiteral(
@@ -170,20 +170,6 @@ Result run(QSqlDatabase &db)
     if (!hasTable(db, QStringLiteral("cash_movements"), &error)) {
         if (!error.isEmpty() || !createCashLedger(db, &error)) {
             result.errorMessage = error;
-            return result;
-        }
-    }
-
-    // Caja Fuerte nacía abierta en cero; ahora se captura su saldo inicial
-    // como el de las otras. Si nadie la ha tocado (nunca tuvo un movimiento
-    // ni se abrió a mano: updated_at sigue vacío), vuelve a quedar por
-    // capturar. Una vez abierta o movida ya no cambia.
-    {
-        QSqlQuery reopen(db);
-        if (!reopen.exec(QStringLiteral("UPDATE cash_accounts SET opened = FALSE "
-                                        " WHERE account = 'Caja Fuerte' AND opened "
-                                        "   AND updated_at IS NULL"))) {
-            result.errorMessage = reopen.lastError().text();
             return result;
         }
     }

@@ -66,6 +66,7 @@ CashOverviewResult CashLedgerService::overview(const SessionDto &actor,
     for (const domain::CashAccount cashAccount : domain::allCashAccounts()) {
         CashBalanceDto dto;
         dto.account = cashAccount;
+        dto.opened = cashAccount == domain::CashAccount::Safe;
         for (const CashBalanceDto &row : stored) {
             if (row.account == cashAccount)
                 dto = row;
@@ -95,13 +96,10 @@ CashWriteResult CashLedgerService::openBalances(const OpeningBalancesDto &openin
         return withStatus(CashWriteResult::Status::Denied);
 
     domain::ValidationResult validation;
-    bool any = false;
-    for (const domain::CashAccount account : domain::allCashAccounts()) {
-        if (const std::optional<qint64> hundredths = openingOf(openings, account)) {
-            any = true;
-            domain::CashMovementPolicy::checkOpening(account, *hundredths, validation);
-        }
-    }
+    domain::CashMovementPolicy::checkOpening(domain::CashAccount::PettyCash,
+                                             openings.pettyCashHundredths, validation);
+    domain::CashMovementPolicy::checkOpening(domain::CashAccount::Bank, openings.bankHundredths,
+                                             validation);
     if (!validation.isValid())
         return rejected(validation);
 
@@ -109,11 +107,8 @@ CashWriteResult CashLedgerService::openBalances(const OpeningBalancesDto &openin
     const auto balances = readBalances(failed);
     if (!balances)
         return failed;
-    // Nada que abrir, o alguna ya la abrió otro administrador.
-    if (!any)
-        return withStatus(CashWriteResult::Status::Conflict);
     for (const CashBalanceDto &balance : *balances) {
-        if (balance.opened && openingOf(openings, balance.account))
+        if (balance.account != domain::CashAccount::Safe && balance.opened)
             return withStatus(CashWriteResult::Status::Conflict);
     }
     return fromOutcome(m_ledger.open(openings, actor.userId));
@@ -150,7 +145,7 @@ CashWriteResult CashLedgerService::withdrawFromSafe(const SafeWithdrawalDto &wit
     domain::ValidationResult validation;
     domain::CashMovementPolicy::checkSafeWithdrawal(
         withdrawal.date, today, withdrawal.concept, withdrawal.hundredths,
-        balanceOf(*balances, domain::CashAccount::Safe), withdrawal.destination, validation);
+        balanceOf(*balances, domain::CashAccount::Safe), validation);
     if (!validation.isValid())
         return rejected(validation);
 

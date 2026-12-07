@@ -44,11 +44,10 @@ public:
     virtual QList<CashMovementDto> recentMovements(std::optional<domain::CashAccount> account,
                                                    int limit, QString *error) = 0;
 
-    // Abre con su saldo inicial las cuentas que traen monto, todas o
-    // ninguna; AlreadyOpened si alguna ya estaba abierta. El saldo queda en
-    // lo capturado (lo que hay hoy, contado): si una operación ya metió
-    // dinero antes de abrirla, el movimiento de apertura es solo la
-    // diferencia.
+    // Abre Caja Chica y Cantidad Banco con su saldo inicial, las dos o
+    // ninguna. El saldo queda en lo capturado (lo que hay hoy, contado): si
+    // una operación ya metió dinero antes de abrirla, el movimiento de
+    // apertura es solo la diferencia.
     virtual WriteOutcome open(const OpeningBalancesDto &openings, int actorId) = 0;
 
     // Traspaso: sale del origen y entra a Caja Fuerte.
