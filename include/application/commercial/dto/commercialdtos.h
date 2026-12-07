@@ -37,24 +37,50 @@ struct CommercialSaleDto
 struct CommercialPaymentDto
 {
     int folio = -1;
+    int saleFolio = -1;
     int installmentNumber = 0;
     QString paymentMethod;
+    QString status;
+    QString referenceNumber;
     QDate scheduledDate;
     QDate paidDate;
     double expectedAmount = 0.0;
     double paidAmount = 0.0;
+    double lateFee = 0.0;
     double capitalAllocation = 0.0;
     double interestAllocation = 0.0;
+    double interestIvaAllocation = 0.0;
+    bool hasInterestIvaAllocation = false;
     double remainingBalance = 0.0;
+    bool vehicleAcquired = false;
+    bool isPartial = false;
     bool waived = false;
     QString notes;
     double lateFee = 0.0;
     QString status;
 };
 
+struct CommercialExtraordinaryPaymentDto
+{
+    CommercialPaymentDto payment;
+    QDate paidDate;
+    double paidAmount = 0.0;
+    double outstandingBalance = 0.0;
+    QString paymentMethod;
+    QString referenceNumber;
+};
+
+struct CommercialPaymentLookupResultDto
+{
+    CommercialPaymentDto payment;
+    bool found = false;
+    QString errorMessage;
+};
+
 struct CommercialSaleDetailsDto
 {
     int folio = -1;
+    bool vehicleAcquired = false;
     QDate saleDate;
     QString buyerName;
     QString vehicleName;
@@ -66,6 +92,12 @@ struct CommercialSaleDetailsDto
     double interestPaid = 0.0;
     double originalDueAmount = 0.0;
     double balanceDue = 0.0;
+    QString buyerAddress;
+    QString buyerPopulation;
+    QString guarantorName;
+    QString guarantorAddress;
+    QString guarantorPopulation;
+    QString guarantorPhone;
     int paidInstallments = 0;
     int expectedInstallments = 0;
     QList<CommercialPaymentDto> payments;
@@ -113,6 +145,8 @@ struct CommercialSaleRegistrationDetailsResultDto
 struct CommercialWriteResultDto
 {
     bool ok = false;
+    int saleFolio = 0;
+    int installmentNumber = 0;
     QString errorMessage;
 };
 

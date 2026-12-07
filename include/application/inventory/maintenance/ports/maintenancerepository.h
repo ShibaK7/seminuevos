@@ -2,6 +2,7 @@
 #define APPLICATION_INVENTORY_MAINTENANCE_PORTS_MAINTENANCEREPOSITORY_H
 
 #include "application/inventory/maintenance/dto/maintenancedtos.h"
+#include "domain/finance/value_objects/cashaccount.h"
 #include "domain/inventory/model/maintenancerecord.h"
 
 #include <QList>
@@ -26,11 +27,18 @@ public:
         bool ok = false;
         int id = -1;
         std::optional<double> maintenanceCostTotal; // ver MaintenanceAddResult
+        // La cuenta del método de pago no alcanzó para el costo: no se guardó
+        // nada. `fundsAccount` y `availableHundredths` dicen cuál y cuánto
+        // tenía.
+        bool insufficientFunds = false;
+        domain::CashAccount fundsAccount = domain::CashAccount::PettyCash;
+        qint64 availableHundredths = 0;
         QString errorMessage;
     };
     // Guarda un mantenimiento ya validado y, en la misma transacción, suma su
-    // costo al total de mantenimientos de la operación de la unidad. Todo o
-    // nada.
+    // costo al total de mantenimientos de la operación de la unidad y lo saca
+    // de la cuenta de su método de pago (Caja Chica o Cantidad Banco), ligado
+    // por maintenance_id. Todo o nada: sin saldo no se guarda.
     virtual AddOutcome add(const domain::MaintenanceRecord &record) = 0;
 
     // Reemplaza la descripción del mantenimiento `id`, ya validada. Devuelve

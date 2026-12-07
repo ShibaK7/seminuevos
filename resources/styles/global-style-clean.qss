@@ -481,6 +481,30 @@ QPushButton[class="secondary"]:disabled {
     border-color: #DEE2E6;
 }
 
+QDialog#dialogPayment QDateEdit {
+    padding: 5px;
+}
+
+QDialog#dialogPayment QDateEdit::drop-down {
+    subcontrol-origin: padding;
+    subcontrol-position: center right;
+    width: 30px;
+    margin: 0 2px 0 0;
+    border: none;
+    background: transparent;
+}
+
+QDialog#dialogPayment QDateEdit::down-arrow {
+    image: url(:/icons/calendar.png);
+    width: 18px;
+    height: 18px;
+}
+
+QDialog#dialogPayment QDoubleSpinBox[readOnly="true"] {
+    color: #212529;
+    background-color: #F8F9FA;
+}
+
 QToolButton[class="secondary"] {
     background-color: #FFFFFF;
     color: #495057;
@@ -580,6 +604,15 @@ QPushButton[class="cancelButton"]::icon {
     margin-right: 10px;
     width: 12px;
     height: 12px;
+}
+
+/* Cambio de egresos contra el mes anterior (Finanzas): subir es malo. */
+QLabel#totalExpensesChange[trend="up"] {
+    color: #D90429;
+}
+
+QLabel#totalExpensesChange[trend="down"] {
+    color: #0F5132;
 }
 
 /* Status badges */
@@ -800,13 +833,15 @@ QFrame#navDivider {
 }
 
 /* Filter bar */
-#filterBar {
+#filterBar,
+#financeFilterBar {
     background-color: transparent;
     border: none;
     padding-bottom: 6px;
 }
 
-#filterBar QLabel {
+#filterBar QLabel,
+#financeFilterBar QLabel {
     font-size: 11pt;
     font-weight: 600;
     color: #374151;

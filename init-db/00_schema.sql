@@ -225,7 +225,7 @@ CREATE TABLE vehicle_maintenance (
     maintenance_type_id INTEGER REFERENCES vehicle_maintenance_cat(id),
     cost NUMERIC(12, 2) NOT NULL,
     description TEXT,
-    -- TODO: Actualización para historial de mantenimientos, eliminar una vez dado el vobo de la integración de cambios.
+    payment_method VARCHAR(50) NOT NULL CHECK (payment_method IN ('Efectivo', 'Transferencia')),
     receipt_printed BOOLEAN NOT NULL DEFAULT FALSE
 );
 
@@ -276,11 +276,13 @@ CREATE TABLE sale_payments (
     paid_amount NUMERIC(12, 2) DEFAULT 0.00,
     capital_allocation NUMERIC(12, 2) DEFAULT 0.00,
     interest_allocation NUMERIC(12, 2) DEFAULT 0.00,
+    interest_iva_allocation NUMERIC(12, 2),
     remaining_balance NUMERIC(12, 2) NOT NULL,
     late_fee NUMERIC(12, 2) DEFAULT 0.00,
     status VARCHAR(20) DEFAULT 'Pendiente' CHECK (
-        status IN ('Pendiente', 'Pagado', 'Parcial', 'Atrasado', 'Refinanciado')
+        status IN ('Pendiente', 'Pagado', 'Parcial', 'Atrasado', 'Adelantado', 'Refinanciado')
     ),
+    is_partial BOOLEAN DEFAULT FALSE,
     is_waived BOOLEAN DEFAULT FALSE,
     payment_method VARCHAR(30),
     reference_number VARCHAR(100), 
@@ -301,8 +303,12 @@ CREATE TABLE operational_expenses (
     invoice_number VARCHAR(50),
     subtotal NUMERIC(12, 2) NOT NULL,
     iva NUMERIC(12, 2) DEFAULT 0.00,
-    total_amount NUMERIC(12, 2) NOT NULL
+    total_amount NUMERIC(12, 2) NOT NULL,
+    payment_method VARCHAR(50) NOT NULL CHECK (payment_method IN ('Efectivo', 'Transferencia'))
 );
+
+-- Los años del filtro de Finanzas y el orden de la tabla salen de esta columna.
+CREATE INDEX idx_operational_expenses_date ON operational_expenses (expense_date);
 
 CREATE TABLE global_configurations (
     key_param VARCHAR(50) PRIMARY KEY,
@@ -348,12 +354,18 @@ CREATE TABLE cash_movements (
     user_id INTEGER REFERENCES users(id),
     transfer_id INTEGER,
     vehicle_folio INTEGER REFERENCES vehicles(folio) ON DELETE SET NULL,
-    sale_folio INTEGER REFERENCES sales(folio) ON DELETE SET NULL
+    sale_folio INTEGER REFERENCES sales(folio) ON DELETE SET NULL,
+    -- El gasto operativo (Finanzas) que causó el movimiento.
+    expense_folio INTEGER REFERENCES operational_expenses(folio) ON DELETE SET NULL,
+    -- El mantenimiento del historial de una unidad que causó el movimiento.
+    maintenance_id INTEGER REFERENCES vehicle_maintenance(id) ON DELETE SET NULL
 );
 
 CREATE INDEX idx_cash_movements_account ON cash_movements (account, created_at);
 CREATE INDEX idx_cash_movements_vehicle ON cash_movements (vehicle_folio);
 CREATE INDEX idx_cash_movements_sale ON cash_movements (sale_folio);
+CREATE INDEX idx_cash_movements_expense ON cash_movements (expense_folio);
+CREATE INDEX idx_cash_movements_maintenance ON cash_movements (maintenance_id);
 
 -- ===========================================================================
 -- 6. ÍNDICES QUE NO SALEN GRATIS DE UN PK/UNIQUE

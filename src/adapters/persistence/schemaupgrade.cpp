@@ -70,11 +70,17 @@ bool createCashLedger(QSqlDatabase &db, QString *error)
             " user_id INTEGER REFERENCES users(id),"
             " transfer_id INTEGER,"
             " vehicle_folio INTEGER REFERENCES vehicles(folio) ON DELETE SET NULL,"
-            " sale_folio INTEGER REFERENCES sales(folio) ON DELETE SET NULL)"),
+            " sale_folio INTEGER REFERENCES sales(folio) ON DELETE SET NULL,"
+            " expense_folio INTEGER REFERENCES operational_expenses(folio) ON DELETE SET NULL,"
+            " maintenance_id INTEGER REFERENCES vehicle_maintenance(id) ON DELETE SET NULL)"),
         QStringLiteral("CREATE INDEX IF NOT EXISTS idx_cash_movements_account "
                        "ON cash_movements (account, created_at)"),
         QStringLiteral("CREATE INDEX IF NOT EXISTS idx_cash_movements_vehicle ON cash_movements (vehicle_folio)"),
         QStringLiteral("CREATE INDEX IF NOT EXISTS idx_cash_movements_sale ON cash_movements (sale_folio)"),
+        QStringLiteral("CREATE INDEX IF NOT EXISTS idx_cash_movements_expense "
+                       "ON cash_movements (expense_folio)"),
+        QStringLiteral("CREATE INDEX IF NOT EXISTS idx_cash_movements_maintenance "
+                       "ON cash_movements (maintenance_id)"),
     };
     if (!db.transaction()) {
         *error = db.lastError().text();
@@ -128,6 +134,8 @@ Result run(QSqlDatabase &db)
     // - users.active (US-07.1): las cuentas se desactivan en vez de borrarse.
     // - sale_financing.down_payment_method: cómo se pagó el enganche, que
     //   decide si entra a Caja Chica o a Banco.
+    // (cash_movements.expense_folio y maintenance_id van más abajo, después
+    // de la bitácora.)
     struct Column
     {
         QString table;
@@ -163,6 +171,44 @@ Result run(QSqlDatabase &db)
         if (!error.isEmpty() || !createCashLedger(db, &error)) {
             result.errorMessage = error;
             return result;
+        }
+    }
+
+    // Lo que liga un movimiento con la operación de Finanzas que lo causó:
+    // expense_folio (un gasto operativo) y maintenance_id (un mantenimiento).
+    // Va después de crear la bitácora, no en la lista de arriba: en una base
+    // que todavía no la tenía, esa lista corre antes de que exista la tabla.
+    struct Link
+    {
+        QString column;
+        QString definition;
+        QString index;
+    };
+    const QList<Link> links = {
+        {QStringLiteral("expense_folio"),
+         QStringLiteral("INTEGER REFERENCES operational_expenses(folio) ON DELETE SET NULL"),
+         QStringLiteral("idx_cash_movements_expense")},
+        {QStringLiteral("maintenance_id"),
+         QStringLiteral("INTEGER REFERENCES vehicle_maintenance(id) ON DELETE SET NULL"),
+         QStringLiteral("idx_cash_movements_maintenance")},
+    };
+    for (const Link &link : links) {
+        if (hasColumn(db, QStringLiteral("cash_movements"), link.column, &error))
+            continue;
+        if (!error.isEmpty()) {
+            result.errorMessage = error;
+            return result;
+        }
+        for (const QString &statement :
+             {QStringLiteral("ALTER TABLE cash_movements ADD COLUMN IF NOT EXISTS %1 %2")
+                  .arg(link.column, link.definition),
+              QStringLiteral("CREATE INDEX IF NOT EXISTS %1 ON cash_movements (%2)")
+                  .arg(link.index, link.column)}) {
+            QSqlQuery alter(db);
+            if (!alter.exec(statement)) {
+                result.errorMessage = alter.lastError().text();
+                return result;
+            }
         }
     }
 

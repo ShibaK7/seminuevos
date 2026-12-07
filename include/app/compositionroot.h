@@ -2,11 +2,13 @@
 #define APP_COMPOSITIONROOT_H
 
 #include "adapters/contract/pdfcontractgenerator.h"
+#include "adapters/contract/pdfexpensereceiptgenerator.h"
 #include "adapters/contract/pdfmaintenancereceiptgenerator.h"
 #include "adapters/persistence/connectionpool.h"
 #include "adapters/security/pbkdf2passwordhasher.h"
 #include "app/appsettings.h"
 #include "application/auth/dto/authdtos.h"
+#include "application/commercial/dto/commercialdtos.h"
 #include "presentation/common/tasks/pooledtaskrunner.h"
 
 #include <QObject>
@@ -21,6 +23,7 @@ class SqlInventoryReader;
 class SqlCashLedger;
 class SqlCommercial;
 class SqlMaintenanceRepository;
+class SqlOperationalExpenseRepository;
 class SqlReferenceDataReader;
 class SqlCounterpartyDirectory;
 class SqlSaleRepository;
@@ -29,6 +32,7 @@ class SqlUserAccountRepository;
 class SqlUserDirectory;
 class SqlVehicleRecordReader;
 class SqlVehicleRepository;
+class QWidget;
 
 namespace application {
 class AuthenticationService;
@@ -37,6 +41,7 @@ class CommercialService;
 class CounterpartyLookupService;
 class InventoryService;
 class MaintenanceService;
+class OperationalExpenseService;
 class SaleService;
 class SystemSettingsService;
 class UserAdministrationService;
@@ -70,6 +75,13 @@ public:
 
 private:
     void showMain(const application::SessionDto &session);
+    void savePaymentNote(QWidget *parent,
+                         const application::CommercialSaleDetailsDto &sale,
+                         const application::CommercialPaymentDto &payment);
+    void savePaymentReceipt(QWidget *parent,
+                            const application::CommercialPaymentDto &payment);
+    void saveExtraordinaryPaymentReceipt(
+        QWidget *parent, const application::CommercialPaymentDto &payment);
 
     AppSettings m_settings;
     ConnectionPool m_pool;
@@ -94,6 +106,8 @@ private:
     std::unique_ptr<application::MaintenanceService> m_maintenance;
     std::unique_ptr<SqlCommercial> m_commercialReader;
     std::unique_ptr<application::CommercialService> m_commercial;
+    std::unique_ptr<SqlOperationalExpenseRepository> m_expenseRepository;
+    PdfExpenseReceiptGenerator m_expenseReceipts;
     // Configuraciones (US-07.1): los parámetros del negocio y las cuentas.
     std::unique_ptr<SqlSettingsRepository> m_settingsRepository;
     std::unique_ptr<application::SystemSettingsService> m_systemSettings;
@@ -102,6 +116,8 @@ private:
     // Los saldos de Caja Chica, Cantidad Banco y Caja Fuerte.
     std::unique_ptr<SqlCashLedger> m_cashLedger;
     std::unique_ptr<application::CashLedgerService> m_cashLedgerService;
+    // Después de m_cashLedger: lo usa, así que se destruye antes.
+    std::unique_ptr<application::OperationalExpenseService> m_expenses;
     std::unique_ptr<LoginWindow> m_login;
     presentation::LoginPresenter *m_loginPresenter = nullptr;
     QPointer<MainWindow> m_main;

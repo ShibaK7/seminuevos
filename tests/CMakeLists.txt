@@ -81,6 +81,11 @@ seminuevos_add_test(tst_maintenancerecord
     LIBS seminuevos_domain
 )
 
+seminuevos_add_test(tst_operationalexpense
+    SOURCES domain/tst_operationalexpense.cpp
+    LIBS seminuevos_domain
+)
+
 # --- Aplicación -----------------------------------------------------------------
 seminuevos_add_test(tst_authenticationservice
     SOURCES application/tst_authenticationservice.cpp support/fakes.h
@@ -97,6 +102,11 @@ seminuevos_add_test(tst_saleservice
     LIBS seminuevos_application
 )
 
+seminuevos_add_test(tst_partialpaymentallocation
+    SOURCES application/tst_partialpaymentallocation.cpp
+    LIBS seminuevos_application
+)
+
 seminuevos_add_test(tst_vehiclerecordservice
     SOURCES application/tst_vehiclerecordservice.cpp support/fakes.h support/registrationfixtures.h
     LIBS seminuevos_application
@@ -104,6 +114,11 @@ seminuevos_add_test(tst_vehiclerecordservice
 
 seminuevos_add_test(tst_maintenanceservice
     SOURCES application/tst_maintenanceservice.cpp support/fakes.h
+    LIBS seminuevos_application
+)
+
+seminuevos_add_test(tst_operationalexpenseservice
+    SOURCES application/tst_operationalexpenseservice.cpp support/fakes.h support/cashfakes.h
     LIBS seminuevos_application
 )
 
@@ -116,6 +131,11 @@ seminuevos_add_test(tst_localfilestorage
 # El recibo usa la plantilla y las imágenes del recurso: se compila con él.
 seminuevos_add_test(tst_maintenancereceipt
     SOURCES adapters/tst_maintenancereceipt.cpp "${PROJECT_SOURCE_DIR}/resources/Resources.qrc"
+    LIBS seminuevos_contract
+)
+
+seminuevos_add_test(tst_expensereceipt
+    SOURCES adapters/tst_expensereceipt.cpp "${PROJECT_SOURCE_DIR}/resources/Resources.qrc"
     LIBS seminuevos_contract
 )
 
@@ -167,6 +187,11 @@ seminuevos_add_test(tst_maintenancehistorypresenter
     LIBS seminuevos_presentation
 )
 
+seminuevos_add_test(tst_financepresenter
+    SOURCES presentation/tst_financepresenter.cpp support/fakes.h support/cashfakes.h
+    LIBS seminuevos_presentation
+)
+
 # Las de vistas enlazan seminuevos_views: widgets reales, sin base ni disco.
 seminuevos_add_test(tst_formsupport
     SOURCES presentation/tst_formsupport.cpp
@@ -201,6 +226,12 @@ seminuevos_add_test(tst_addmaintenancedialog
     LIBS seminuevos_views
 )
 
+# El formulario de alta de gastos y la tabla de Finanzas.
+seminuevos_add_test(tst_addexpensedialog
+    SOURCES presentation/tst_addexpensedialog.cpp support/fakes.h support/cashfakes.h
+    LIBS seminuevos_views
+)
+
 # --- Integración con PostgreSQL (opcional) ---------------------------------------
 # Necesita `docker compose up -d`. Se activa con -DSEMINUEVOS_DB_TESTS=ON y se
 # corre con `ctest -L db`.
@@ -212,6 +243,14 @@ if(SEMINUEVOS_DB_TESTS)
     )
     set_tests_properties(tst_registration_db PROPERTIES LABELS "db")
     target_compile_definitions(tst_registration_db PRIVATE
+        SEMINUEVOS_SOURCE_DIR="${PROJECT_SOURCE_DIR}")
+
+    seminuevos_add_test(tst_latepartialpayment_db
+        SOURCES adapters/tst_latepartialpayment_db.cpp
+        LIBS seminuevos_application seminuevos_persistence
+    )
+    set_tests_properties(tst_latepartialpayment_db PROPERTIES LABELS "db")
+    target_compile_definitions(tst_latepartialpayment_db PRIVATE
         SEMINUEVOS_SOURCE_DIR="${PROJECT_SOURCE_DIR}")
 endif()
 

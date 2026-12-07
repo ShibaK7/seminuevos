@@ -17,6 +17,10 @@ class ConnectionPool;
 // transacción. Se suma, no se recalcula como suma del historial: borraría el
 // costo capturado en el alta. Y no toca vehicles: un administrador que esté
 // editando esa unidad recibiría un conflicto de versión al guardar.
+//
+// En esa misma transacción el costo sale de Caja Chica o de Cantidad Banco
+// (según el método de pago) con cashledger::applyMovements, ligado al
+// renglón por cash_movements.maintenance_id. Sin saldo no se guarda nada.
 class SqlMaintenanceRepository final : public application::MaintenanceRepository
 {
 public:

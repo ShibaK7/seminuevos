@@ -21,7 +21,8 @@ seminuevos/
 │
 ├── init-db/                         Scripts que Docker corre al crear la base (en orden por su número)
 │   ├── 00_schema.sql                Tablas, llaves y CHECKs (también las cuentas de dinero y su bitácora)
-│   ├── 10…14_*_cat.sql              Catálogos: marcas, combustibles, tipos/subtipos, checklist, mantenimientos
+│   ├── 10…15_*_cat.sql              Catálogos: marcas, combustibles, tipos/subtipos, checklist, mantenimientos,
+│   │                                tipos de gasto operativo
 │   └── 90_global_configurations.sql Parámetros globales: UMA y tope de efectivo (valores iniciales)
 │
 ├── resources/                       Todo lo que se compila dentro del ejecutable (Resources.qrc)
@@ -33,7 +34,8 @@ seminuevos/
 │   │   ├── login.qss                Hoja propia del login
 │   │   ├── vehicle-card.qss         Hoja propia de la tarjeta del inventario
 │   │   └── README.md                Sistema de diseño: colores, tipografía, componentes
-│   ├── templates/                   Plantilla HTML del contrato (se imprime a PDF)
+│   ├── templates/                   Plantillas HTML que se imprimen a PDF: contrato y recibos de mantenimiento
+│   │                                y de gasto
 │   └── request_issuance_cfdi.html   Formulario de solicitud de CFDI (autofactura)
 │
 ├── include/ + src/                  CÓDIGO, por capas (hexagonal). Dentro de cada capa, una carpeta por
@@ -42,15 +44,21 @@ seminuevos/
 │   │
 │   ├── domain/                      NÚCLEO: reglas del negocio. Solo QtCore; no conoce a nadie
 │   │   ├── common/                  Lo que usan varios módulos
-│   │   │   ├── value_objects/       enums, CatalogRef, ValidationResult, FileFacts, CashLimitTerms (UMA y tope)
+│   │   │   ├── value_objects/       enums, CatalogRef, ValidationResult, FileFacts, CashLimitTerms (UMA y tope),
+│   │   │   │                        MoneyAmount (importe que cabe en NUMERIC(12, 2), en centavos)
 │   │   │   └── rules/
 │   │   │       └── cashpaymentlimit  Tope de pago en efectivo: el que fija el Administrador, nunca más de 3,210 UMA (LFPIORPI)
-│   │   ├── finance/                 Dónde está el dinero: Caja Chica (efectivo), Cantidad Banco (transferencia)
-│   │   │   │                        y Caja Fuerte
-│   │   │   ├── value_objects/       cashaccount (las tres cuentas), cashmovement (entrada o salida, con signo)
-│   │   │   └── rules/               cashflowrules (qué mueve cada operación: compra, corrección, venta, enganche,
-│   │   │                            mantenimiento, gasto), cashmovementpolicy (saldos iniciales, ingreso y retiro
-│   │   │                            de Caja Fuerte: nada saca más de lo que hay)
+│   │   ├── finance/                 Módulo Finanzas: los gastos operativos y dónde está el dinero (Caja Chica
+│   │   │   │                        en efectivo, Cantidad Banco por transferencia y Caja Fuerte)
+│   │   │   ├── model/
+│   │   │   │   └── operationalexpense  Un gasto operativo: tipo, factura, subtotal y método de pago
+│   │   │   ├── value_objects/       expenseamounts (subtotal, IVA del 16 % y total: el único lugar que hace la
+│   │   │   │                        cuenta), expensetrend (cambio de los egresos contra el mes anterior),
+│   │   │   │                        cashaccount (las tres cuentas), cashmovement (entrada o salida, con signo)
+│   │   │   └── rules/               financeaccess (solo el Administrador usa Finanzas), cashflowrules (qué mueve
+│   │   │                            cada operación: compra, corrección, venta, enganche, mantenimiento, gasto),
+│   │   │                            cashmovementpolicy (saldos iniciales, ingreso y retiro de Caja Fuerte: nada
+│   │   │                            saca más de lo que hay)
 │   │   ├── settings/                Configuraciones (US-07.1)
 │   │   │   ├── value_objects/       systemparameter: los parámetros del negocio (UMA y tope de efectivo)
 │   │   │   └── rules/               systemparameterpolicy (qué valor acepta cada uno), settingsaccess (solo el
@@ -83,10 +91,14 @@ seminuevos/
 │   │   │   ├── dto/                 authdtos
 │   │   │   ├── ports/               userdirectory, passwordhasher
 │   │   │   └── services/            authenticationservice
-│   │   ├── finance/                 Las cuentas de dinero
-│   │   │   ├── dto/                 cashdtos (saldos, movimientos, apertura, ingreso y retiro)
-│   │   │   ├── ports/               cashledger (lo que el Administrador mueve a mano)
-│   │   │   └── services/            cashledgerservice (saldos y bitácora; saldos iniciales una vez; Caja Fuerte)
+│   │   ├── finance/                 Módulo Finanzas: Gastos Generales y las cuentas de dinero
+│   │   │   ├── dto/                 financedtos (catálogo de tipos, filtro, renglón de la tabla, resumen del mes,
+│   │   │   │                        alta y factura), cashdtos (saldos, movimientos, apertura, ingreso y retiro)
+│   │   │   ├── ports/               operationalexpenserepository, expensereceiptgenerator (recibo de pago),
+│   │   │   │                        cashledger (lo que el Administrador mueve a mano)
+│   │   │   └── services/            operationalexpenseservice (leer con filtros y resumen del mes, dar de alta,
+│   │   │                            corregir la factura e imprimir el recibo de pago), cashledgerservice (saldos
+│   │   │                            y bitácora; saldos iniciales una vez; Caja Fuerte)
 │   │   ├── settings/                Configuraciones (US-07.1): parámetros del negocio y cuentas de usuario
 │   │   │   ├── dto/                 settingsdtos (parámetros, en centésimos), useraccountdtos (cuentas)
 │   │   │   ├── ports/               settingsrepository (#83, #84), useraccountrepository
@@ -116,9 +128,12 @@ seminuevos/
 │   │   │   ├── auth/                sqluserdirectory (usuarios), devseeder (usuarios de prueba, solo desarrollo)
 │   │   │   ├── common/              sqlcounterpartydirectory (búsqueda y actualización de personas compartidas)
 │   │   │   ├── schemaupgrade         Pone al día una base creada con un init-db/ anterior (users.active, last_login,
-│   │   │   │                        cuentas de dinero, método del enganche)
-│   │   │   ├── finance/             cashledgerwriter (aplica movimientos dentro de la transacción de quien llama,
-│   │   │   │                        solo si hay saldo), sqlcashledger (el puerto cashledger)
+│   │   │   │                        cuentas de dinero, método del enganche, cash_movements.expense_folio y maintenance_id)
+│   │   │   ├── finance/             sqloperationalexpenserepository (gastos operativos, su catálogo, años y
+│   │   │   │                        totales por mes; el alta saca el total de Caja Chica o Cantidad Banco en
+│   │   │   │                        la misma transacción), cashledgerwriter (aplica movimientos dentro de la
+│   │   │   │                        transacción de quien llama, solo si hay saldo), sqlcashledger (el puerto
+│   │   │   │                        cashledger)
 │   │   │   ├── settings/            settingskeys (llaves de global_configurations), activeadministrator (quien
 │   │   │   │                        escribe sigue siendo Administrador activo), sqlsettingsrepository
 │   │   │   │                        (parámetros, todo o nada, con el valor esperado en el WHERE),
@@ -128,7 +143,8 @@ seminuevos/
 │   │   │                            sqlinventoryreader (rejilla), sqlreferencedatareader (catálogos, UMA y tope),
 │   │   │                            sqlvehiclerecordreader (el expediente de un folio, en una sola lectura)
 │   │   ├── storage/                 Disco local (localfilestorage): almacén por VIN, miniaturas, temporales
-│   │   ├── contract/                PDF del contrato: pdfcontractgenerator, datos de la agencia, número a letras
+│   │   ├── contract/                PDF del contrato: pdfcontractgenerator, datos de la agencia, número a letras;
+│   │   │                            recibos de mantenimiento y de gasto (receiptpdf: lo que comparten)
 │   │   └── security/                Hash PBKDF2 de contraseñas
 │   │
 │   ├── presentation/                FRONT. Solo en src/: el .ui, el .h, el .cpp y el presenter de cada
@@ -145,6 +161,12 @@ seminuevos/
 │   │   │   ├── navigation/          wizardnavigator: qué paso se ve, cuáles son válidos, palomitas y bloqueos;
 │   │   │   │                        editsession: consulta o edición (FormMode) y si hay cambios sin guardar
 │   │   │   └── tasks/               taskrunner y pooledtaskrunner: trabajo fuera del hilo de la interfaz
+│   │   ├── finance/                 Menú Finanzas (solo Administrador)
+│   │   │   ├── financeview (.ui/.h/.cpp), financepresenter, ifinanceview.h
+│   │   │   │                        La página Gastos Generales: filtros de Periodo y Año, tarjeta Total
+│   │   │   │                        Egresos del mes, tabla de gastos (Factura y No. Factura se corrigen en la
+│   │   │   │                        tabla) e Imprimir (recibo de pago)
+│   │   │   └── addexpensedialog (.ui/.h/.cpp)   El modal "Agregar Gasto"
 │   │   ├── settings/                Menú Configuraciones (solo Administrador, US-07.1)
 │   │   │   ├── settingsview (.ui/.h/.cpp)   La página: parámetros, saldos y usuarios
 │   │   │   ├── systemsettingswidget (.ui/.h/.cpp), systemsettingspresenter, isystemsettingsview.h

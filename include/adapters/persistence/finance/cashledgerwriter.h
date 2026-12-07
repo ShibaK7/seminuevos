@@ -30,6 +30,8 @@ struct References
     std::optional<int> vehicleFolio;
     std::optional<int> saleFolio;
     std::optional<int> transferId;
+    std::optional<int> expenseFolio;
+    std::optional<int> maintenanceId;
 };
 
 struct ApplyOutcome
