@@ -35,6 +35,26 @@ QTextEdit {
     min-height: 22px;
 }
 
+/* Editable ComboBox internal editor */
+QComboBox:editable QLineEdit,
+QComboBox:editable QLineEdit:focus,
+QComboBox:editable QLineEdit:hover {
+    font-size: 12pt;
+    font-weight: 400;
+    color: #212529;
+    background-color: transparent;
+    border: none;
+    border-radius: 0px;
+    padding: 0px;
+    margin: 0px;
+    min-height: 0px;
+}
+
+QComboBox:editable QLineEdit:disabled {
+    color: #ADB5BD;
+    background-color: transparent;
+}
+
 /* Inputs: focus */
 QLineEdit:focus,
 QComboBox:focus,
@@ -50,6 +70,13 @@ QComboBox:hover,
 QSpinBox:hover,
 QDateEdit:hover {
     border: 1px solid #ADB5BD;
+}
+
+/* ComboBox active states */
+QComboBox:focus,
+QComboBox:focus:hover,
+QComboBox:on {
+    border: 2px solid #0A25C9;
 }
 
 /* Inputs: disabled */
@@ -880,6 +907,32 @@ QCalendarWidget QAbstractItemView::item:selected {
     background-color: #081CA2;
     color: #FFFFFF;
     border-radius: 6px;
+}
+
+/* Completer popup */
+QAbstractItemView[class="autocomplete-popup"] {
+    font-size: 12pt;
+    font-weight: 400;
+    color: #212529;
+    background-color: #FFFFFF;
+    border: 1px solid #E0E0E0;
+    border-radius: 12px;
+    padding: 4px;
+    outline: 0;
+    selection-background-color: transparent;
+}
+
+QAbstractItemView[class="autocomplete-popup"]::item {
+    min-height: 24px;
+    padding: 4px 12px;
+    border-radius: 8px;
+    color: #212529;
+}
+
+QAbstractItemView[class="autocomplete-popup"]::item:hover,
+QAbstractItemView[class="autocomplete-popup"]::item:selected {
+    background-color: #E6E9FC;
+    color: #0A25C9;
 }
 
 /* */

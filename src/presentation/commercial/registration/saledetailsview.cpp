@@ -144,12 +144,15 @@ SaleDetailsView::SaleDetailsView(QWidget *parent)
         ui->vehicleCombo->lineEdit()->setPlaceholderText(QStringLiteral("Busca un vehículo por marca, modelo, placa o VIN"));
         ui->vehicleCombo->lineEdit()->installEventFilter(this);
     }
+    ui->vehicleCombo->installEventFilter(this);
     ui->vehicleCombo->setCurrentIndex(-1);
     auto *vehicleModel = new QStringListModel(this);
     auto *vehicleCompleter = new QCompleter(vehicleModel, this);
     vehicleCompleter->setCaseSensitivity(Qt::CaseInsensitive);
     vehicleCompleter->setFilterMode(Qt::MatchContains);
     vehicleCompleter->setCompletionMode(QCompleter::PopupCompletion);
+    vehicleCompleter->popup()->setProperty("class", QStringLiteral("autocomplete-popup"));
+    vehicleCompleter->popup()->setVerticalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
     ui->vehicleCombo->setCompleter(vehicleCompleter);
 
     ui->sellerBox->setEditable(true);
@@ -162,6 +165,8 @@ SaleDetailsView::SaleDetailsView(QWidget *parent)
     vendorCompleter->setCaseSensitivity(Qt::CaseInsensitive);
     vendorCompleter->setFilterMode(Qt::MatchContains);
     vendorCompleter->setCompletionMode(QCompleter::PopupCompletion);
+    vendorCompleter->popup()->setProperty("class", QStringLiteral("autocomplete-popup"));
+    vendorCompleter->popup()->setVerticalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
     ui->sellerBox->setCompleter(vendorCompleter);
     connect(ui->sellerBox->lineEdit(), &QLineEdit::textEdited, this,
             [this](const QString &text) {
@@ -181,12 +186,14 @@ SaleDetailsView::SaleDetailsView(QWidget *parent)
     connect(ui->vehicleCombo->lineEdit(), &QLineEdit::textEdited, this,
             [this](const QString &text) {
                 resetVehicleSelection();
-                if (text.trimmed().isEmpty()) {
+                m_vehicleDropdownRequested = false;
+                const QString query = text.trimmed();
+                if (query.isEmpty()) {
                     ui->vehicleCombo->setCurrentIndex(-1);
                     emit vehicleSearchRequested(QString());
                     return;
                 }
-                emit vehicleSearchRequested(text.trimmed());
+                emit vehicleSearchRequested(query);
             });
     connect(vehicleCompleter, qOverload<const QString &>(&QCompleter::activated), this,
             [this](const QString &text) { selectVehicle(text); });
@@ -272,27 +279,51 @@ SaleDetailsView::~SaleDetailsView()
 
 bool SaleDetailsView::eventFilter(QObject *watched, QEvent *event)
 {
+    // Vehicle ComboBox dropdown
+    if (watched == ui->vehicleCombo
+        && event->type() == QEvent::MouseButtonPress
+        && ui->vehicleCombo->lineEdit()->text().trimmed().isEmpty()) {
+
+        m_vehicleDropdownRequested = true;
+        emit vehicleSearchRequested(QString());
+    }
+
+    // Vehicle search input
     if (watched == ui->vehicleCombo->lineEdit()) {
-        if (event->type() == QEvent::FocusIn) {
-            if (ui->vehicleCombo->lineEdit()->text().trimmed().isEmpty())
-                emit vehicleSearchRequested(QString());
+
+        if (event->type() == QEvent::FocusIn
+            && ui->vehicleCombo->lineEdit()->text().trimmed().isEmpty()) {
+
+            m_vehicleDropdownRequested = true;
+            emit vehicleSearchRequested(QString());
+
         } else if (event->type() == QEvent::MouseButtonPress
                    && ui->vehicleCombo->lineEdit()->text().trimmed().isEmpty()
                    && !m_vehicleMatches.isEmpty()) {
+
             auto *completer = ui->vehicleCombo->completer();
             completer->setCompletionPrefix(QString());
             completer->complete();
         }
     }
-    if (watched == ui->sellerBox && event->type() == QEvent::MouseButtonPress) {
+
+    // Vendor ComboBox dropdown
+    if (watched == ui->sellerBox
+        && event->type() == QEvent::MouseButtonPress) {
+
         m_vendorDropdownRequested = true;
         emit vendorSearchRequested(QString());
     }
-    if (watched == ui->sellerBox->lineEdit() && event->type() == QEvent::FocusIn
+
+    // Vendor search input
+    if (watched == ui->sellerBox->lineEdit()
+        && event->type() == QEvent::FocusIn
         && ui->sellerBox->lineEdit()->text().trimmed().isEmpty()) {
+
         m_vendorDropdownRequested = true;
         emit vendorSearchRequested(QString());
     }
+
     return QWidget::eventFilter(watched, event);
 }
 
@@ -605,32 +636,51 @@ void SaleDetailsView::showCounterpartySearchError(bool guarantor, const QString 
 void SaleDetailsView::setVehicleMatches(const QList<application::SaleVehicleOptionDto> &matches)
 {
     const QString query = ui->vehicleCombo->lineEdit()->text();
+    const bool showAll = m_vehicleDropdownRequested;
+
     m_vehicleMatches = matches;
 
     QStringList labels;
+
     for (const auto &vehicle : matches) {
         labels << QStringLiteral("%1 %2 %3 — Folio %4")
-                      .arg(vehicle.brandName.isEmpty() ? QStringLiteral("Vehículo") : vehicle.brandName)
+                      .arg(vehicle.brandName.isEmpty()
+                               ? QStringLiteral("Vehículo")
+                               : vehicle.brandName)
                       .arg(vehicle.model)
-                      .arg(vehicle.yearModel > 0 ? QString::number(vehicle.yearModel) : QString())
+                      .arg(vehicle.yearModel > 0
+                               ? QString::number(vehicle.yearModel)
+                               : QString())
                       .arg(vehicle.folio);
     }
 
-    auto *model = qobject_cast<QStringListModel *>(ui->vehicleCombo->completer()->model());
+    auto *completer = ui->vehicleCombo->completer();
+
+    auto *model = qobject_cast<QStringListModel *>(
+        completer->model());
+
     if (!model) {
-        model = new QStringListModel(ui->vehicleCombo->completer());
-        ui->vehicleCombo->completer()->setModel(model);
+        model = new QStringListModel(completer);
+        completer->setModel(model);
     }
+
     model->setStringList(labels);
+
     ui->vehicleCombo->clear();
     ui->vehicleCombo->addItems(labels);
     ui->vehicleCombo->setCurrentIndex(-1);
     ui->vehicleCombo->lineEdit()->setText(query);
-    if (ui->vehicleCombo->lineEdit()->hasFocus() && !labels.isEmpty()) {
-        auto *completer = ui->vehicleCombo->completer();
-        completer->setCompletionPrefix(query);
+
+    if (ui->vehicleCombo->lineEdit()->hasFocus()
+        && !labels.isEmpty()) {
+
+        completer->setCompletionPrefix(
+            showAll ? QString() : query);
+
         completer->complete();
     }
+
+    m_vehicleDropdownRequested = false;
 }
 
 void SaleDetailsView::showVehicleSearchError(const QString &message)
@@ -777,6 +827,8 @@ void SaleDetailsView::resetForm()
     if (ui->paymentsTable->model())
         ui->paymentsTable->model()->removeRows(0, ui->paymentsTable->model()->rowCount());
     updateDepositLabel();
+
+    m_vehicleDropdownRequested = false;
 
     emit vendorSearchRequested(QString());
     emit vehicleSearchRequested(QString());

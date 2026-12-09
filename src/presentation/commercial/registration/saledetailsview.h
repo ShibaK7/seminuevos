@@ -95,6 +95,7 @@ private:
     bool m_refinancingMode = false;
     int m_vendorId = -1;
     bool m_vendorDropdownRequested = false;
+    bool m_vehicleDropdownRequested = false;
     application::SessionDto m_currentUser;
     bool m_hasCurrentUser = false;
 };
