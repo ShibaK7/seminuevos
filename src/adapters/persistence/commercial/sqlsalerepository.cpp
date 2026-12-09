@@ -368,9 +368,11 @@ application::SaleRegistrationResultDto SqlSaleRepository::registerSale(
                     QSqlQuery payment(db);
                     payment.prepare(QStringLiteral(
                         "INSERT INTO sale_payments (sale_folio, installment_number, scheduled_date, "
-                        "expected_amount, capital_allocation, interest_allocation, remaining_balance) "
+                        "expected_amount, capital_allocation, interest_allocation, remaining_balance, "
+                        "is_extraordinary) "
                         "VALUES (:sale_folio, :installment_number, :scheduled_date, :expected_amount, "
-                        ":capital_allocation, :interest_allocation, :remaining_balance)"));
+                        ":capital_allocation, :interest_allocation, :remaining_balance, "
+                        ":is_extraordinary)"));
                     payment.bindValue(QStringLiteral(":sale_folio"), saleFolio);
                     payment.bindValue(QStringLiteral(":installment_number"), QVariant(QMetaType(QMetaType::Int)));
                     payment.bindValue(QStringLiteral(":scheduled_date"), installment.dueDate);
@@ -378,6 +380,7 @@ application::SaleRegistrationResultDto SqlSaleRepository::registerSale(
                     payment.bindValue(QStringLiteral(":capital_allocation"), installment.capitalAllocation);
                     payment.bindValue(QStringLiteral(":interest_allocation"), installment.interestAllocation);
                     payment.bindValue(QStringLiteral(":remaining_balance"), installment.remainingBalance);
+                    payment.bindValue(QStringLiteral(":is_extraordinary"), installment.isExtraordinary);
                     if (!payment.exec())
                         failure = payment.lastError().text();
                 }

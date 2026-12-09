@@ -195,12 +195,11 @@ SaleRegistrationResultDto SaleService::registerSale(const SaleRegistrationDto &s
             return rejected(QStringLiteral("financing"),
                             QStringLiteral("El enganche y el monto financiado deben sumar el precio de venta."));
         }
-        if (financing.installments.size() != financing.monthsTerm)
-            return rejected(QStringLiteral("installments"), QStringLiteral("La proyección debe contener una cuota por cada mes."));
         if (financing.installments.isEmpty())
             return rejected(QStringLiteral("installments"), QStringLiteral("Calcula la proyección antes de guardar la venta."));
 
         QSet<int> installmentNumbers;
+        int regularInstallments = 0;
         double installmentTotal = 0.0;
         for (const SaleInstallmentDto &installment : financing.installments) {
             if (installment.number <= 0 || installmentNumbers.contains(installment.number)
@@ -209,9 +208,20 @@ SaleRegistrationResultDto SaleService::registerSale(const SaleRegistrationDto &s
                 || !validMoney(installment.remainingBalance)) {
                 return rejected(QStringLiteral("installments"), QStringLiteral("La proyección contiene una cuota inválida."));
             }
+            if (installment.isExtraordinary
+                && (qAbs(installment.interestAllocation) > 0.01
+                    || qAbs(installment.capitalAllocation - installment.expectedAmount) > 0.01)) {
+                return rejected(QStringLiteral("installments"),
+                                QStringLiteral("Los pagos extraordinarios deben aplicarse íntegramente a capital y no generar intereses."));
+            }
+            if (!installment.isExtraordinary)
+                ++regularInstallments;
             installmentNumbers.insert(installment.number);
             installmentTotal += installment.expectedAmount;
         }
+        if (regularInstallments != financing.monthsTerm)
+            return rejected(QStringLiteral("installments"),
+                            QStringLiteral("La proyección debe contener un pago ordinario por cada mes del plazo."));
         if (qAbs(financing.finalPrice - financing.downPayment - installmentTotal) > 0.01) {
             return rejected(QStringLiteral("installments"),
                             QStringLiteral("El precio final no coincide con la proyección de pagos."));

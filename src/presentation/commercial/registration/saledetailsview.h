@@ -57,7 +57,10 @@ signals:
 private slots:
     void onPaymentTypeChanged();
     void calculatePaymentProjection();
+    void rebuildPaymentProjection();
     void printProjectedPromissoryNotes();
+
+    void on_addExtraPaymentButton_clicked();
 
 private:
     bool eventFilter(QObject *watched, QEvent *event) override;
@@ -82,6 +85,7 @@ private:
     QList<application::SaleVehicleOptionDto> m_vehicleMatches;
     QList<application::SaleVendorOptionDto> m_vendorMatches;
     QList<application::SaleInstallmentDto> m_projectionInstallments;
+    QList<application::SaleInstallmentDto> m_extraPaymentCommitments;
     application::CommercialSaleRegistrationDetailsDto m_savedSaleDetails;
     int m_buyerCounterpartyId = -1;
     int m_guarantorCounterpartyId = -1;

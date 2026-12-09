@@ -37,6 +37,7 @@
 #include <QTableView>
 #include <QHeaderView>
 #include <QStackedWidget>
+#include <algorithm>
 #include <QTemporaryDir>
 #include <QtTest>
 
@@ -73,6 +74,8 @@ public:
     int databaseInstallmentNumber = -1;
     int lastPaymentFolio = -1;
     bool lastWaiverValue = false;
+    int refinancingWrites = 0;
+    application::SaleRefinancingDto lastRefinancing;
     application::CommercialPaymentDto lastRecordedPayment;
     application::CommercialExtraordinaryPaymentDto lastExtraordinaryPayment;
 
@@ -191,6 +194,16 @@ public:
                                      ? databaseInstallmentNumber
                                      : payment.payment.installmentNumber;
         }
+        if (error)
+            error->clear();
+        return true;
+    }
+
+    bool refinanceSale(const application::SaleRefinancingDto &refinancing,
+                       QString *error) override
+    {
+        ++refinancingWrites;
+        lastRefinancing = refinancing;
         if (error)
             error->clear();
         return true;
@@ -1648,6 +1661,91 @@ private slots:
         QVERIFY(printNotesButton->isEnabled());
     }
 
+    void committedExtraPaymentIsOrderedAndReamortizesRemainingSchedule()
+    {
+        SaleDetailsView form;
+        application::SaleVehicleOptionDto vehicle;
+        vehicle.folio = 91;
+        vehicle.acquisitionType = domain::AcquisitionType::Consignacion;
+        vehicle.salePrice = 120000.0;
+        form.setVehicleMatches({vehicle});
+
+        auto *vehicleCombo = form.findChild<QComboBox *>(QStringLiteral("vehicleCombo"));
+        auto *paymentType = form.findChild<QComboBox *>(QStringLiteral("paymentTypeCombo"));
+        auto *financed = form.findChild<QDoubleSpinBox *>(QStringLiteral("financingSpin"));
+        auto *months = form.findChild<QSpinBox *>(QStringLiteral("monthsSpin"));
+        auto *date = form.findChild<QDateEdit *>(QStringLiteral("dateEdit"));
+        auto *calculate = form.findChild<QPushButton *>(QStringLiteral("calculateProjectionButton"));
+        auto *addExtra = form.findChild<QPushButton *>(QStringLiteral("addExtraPaymentButton"));
+        auto *table = form.findChild<QTableView *>(QStringLiteral("paymentsTable"));
+        QVERIFY(vehicleCombo && paymentType && financed && months && date && calculate
+                && addExtra && table);
+
+        vehicleCombo->setCurrentIndex(0);
+        QVERIFY(QMetaObject::invokeMethod(vehicleCombo, "activated", Qt::DirectConnection,
+                                          Q_ARG(int, 0)));
+        paymentType->setCurrentIndex(
+            paymentType->findData(static_cast<int>(domain::PaymentType::Credito)));
+        financed->setValue(120000.0);
+        months->setValue(12);
+        date->setDate(QDate(2026, 6, 15));
+        QVERIFY(addExtra->isHidden());
+        calculate->click();
+        QCOMPARE(table->model()->rowCount(), 12);
+        QVERIFY(!addExtra->isHidden());
+
+        QTimer::singleShot(0, [] {
+            auto *dialog = qobject_cast<QDialog *>(QApplication::activeModalWidget());
+            if (!dialog)
+                return;
+            auto *dateEdit = dialog->findChild<QDateEdit *>(QStringLiteral("extraPaymentDateEdit"));
+            auto *amountEdit = dialog->findChild<QDoubleSpinBox *>(
+                QStringLiteral("extraPaymentAmountSpin"));
+            auto *accept = dialog->findChild<QPushButton *>(QStringLiteral("acceptPaymentButton"));
+            if (!dateEdit || !amountEdit || !accept)
+                return;
+            dateEdit->setDate(QDate(2026, 12, 1));
+            amountEdit->setValue(5000.0);
+            accept->click();
+        });
+        addExtra->click();
+
+        QCOMPARE(table->model()->rowCount(), 13);
+        const QLocale locale(QLocale::Spanish, QLocale::Mexico);
+        QCOMPARE(table->model()->index(4, 0).data().toInt(), 5);
+        QCOMPARE(table->model()->index(4, 1).data().toString(), QStringLiteral("15/11/2026"));
+        QCOMPARE(table->model()->index(5, 0).data().toInt(), 6);
+        QCOMPARE(table->model()->index(5, 1).data().toString(), QStringLiteral("01/12/2026"));
+        QCOMPARE(table->model()->index(5, 2).data().toString(), locale.toCurrencyString(70000.0));
+        QCOMPARE(table->model()->index(5, 3).data().toString(), locale.toCurrencyString(5000.0));
+        QCOMPARE(table->model()->index(5, 4).data().toString(), locale.toCurrencyString(0.0));
+        QCOMPARE(table->model()->index(5, 5).data().toString(), locale.toCurrencyString(5000.0));
+        QCOMPARE(table->model()->index(5, 6).data().toString(), locale.toCurrencyString(65000.0));
+        QCOMPARE(table->model()->index(6, 0).data().toInt(), 7);
+        QCOMPARE(table->model()->index(6, 2).data().toString(), locale.toCurrencyString(65000.0));
+        QCOMPARE(table->model()->index(6, 3).data().toString(), locale.toCurrencyString(9285.71));
+
+        const application::SaleRegistrationDto registration = form.registrationForm();
+        QVERIFY(registration.financing);
+        QCOMPARE(registration.financing->monthsTerm, 12);
+        QCOMPARE(registration.financing->installments.size(), 13);
+        QVERIFY(registration.financing->installments.at(5).isExtraordinary);
+        QCOMPARE(registration.financing->installments.at(5).interestAllocation, 0.0);
+        QCOMPARE(registration.financing->installments.at(5).capitalAllocation, 5000.0);
+        QCOMPARE(registration.financing->installments.at(6).capitalAllocation, 9285.71);
+
+        calculate->click();
+        QCOMPARE(table->model()->rowCount(), 12);
+        const application::SaleRegistrationDto freshRegistration = form.registrationForm();
+        QVERIFY(freshRegistration.financing);
+        QCOMPARE(freshRegistration.financing->installments.size(), 12);
+        QVERIFY(std::none_of(freshRegistration.financing->installments.cbegin(),
+                             freshRegistration.financing->installments.cend(),
+                             [](const application::SaleInstallmentDto &payment) {
+                                 return payment.isExtraordinary;
+                             }));
+    }
+
     void promissoryNoteDocumentContainsOneCompletedNotePerProjection()
     {
         application::SaleRegistrationDto sale;
@@ -1685,7 +1783,8 @@ private slots:
         sale.financing = financing;
 
         QString error;
-        const QString html = PromissoryNotePrinter::renderHtml(sale, &error);
+        const QStringList htmls = PromissoryNotePrinter::renderHtml(sale, &error);
+        const QString html = htmls.at(0);
 
         QVERIFY2(error.isEmpty(), qPrintable(error));
         QVERIFY(!html.isEmpty());

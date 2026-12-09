@@ -54,10 +54,9 @@ struct CommercialPaymentDto
     double remainingBalance = 0.0;
     bool vehicleAcquired = false;
     bool isPartial = false;
+    bool isExtraordinary = false;
     bool waived = false;
     QString notes;
-    double lateFee = 0.0;
-    QString status;
 };
 
 struct CommercialExtraordinaryPaymentDto

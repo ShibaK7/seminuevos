@@ -14,8 +14,44 @@
 #include <QStringList>
 #include <QTextDocument>
 #include <QTextStream>
+#include <QtGui/qtextcursor.h>
 
 namespace {
+
+struct TemplateParts {
+    QString style;
+    QString body;
+};
+
+TemplateParts splitTemplate(const QString &rawHtml)
+{
+    static const QRegularExpression styleRe(
+        QStringLiteral("<style[^>]*>(.*?)</style>"),
+        QRegularExpression::DotMatchesEverythingOption
+            | QRegularExpression::CaseInsensitiveOption);
+    static const QRegularExpression bodyRe(
+        QStringLiteral("<body[^>]*>(.*?)</body>"),
+        QRegularExpression::DotMatchesEverythingOption
+            | QRegularExpression::CaseInsensitiveOption);
+
+    QString css;
+    const auto styleMatch = styleRe.match(rawHtml);
+    if (styleMatch.hasMatch())
+        css = styleMatch.captured(1);
+
+    // QTextDocument ignora @page y suele colapsar márgenes negativos / inline-block complejos
+    static const QRegularExpression atPageRe(
+    QStringLiteral("@page\\s*\\{[^}]*\\}"),
+        QRegularExpression::DotMatchesEverythingOption);
+    css.remove(atPageRe);
+
+    QString body = rawHtml;
+    const auto bodyMatch = bodyRe.match(rawHtml);
+    if (bodyMatch.hasMatch())
+        body = bodyMatch.captured(1);
+
+    return {css, body};
+}
 
 QString loadTemplate(QString *errorMessage)
 {
@@ -56,7 +92,7 @@ QString paymentPage(const QString &sourceTemplate, const application::SaleRegist
 {
     QString html = sourceTemplate;
     const QLocale locale(QLocale::Spanish, QLocale::Mexico);
-    const int term = sale.financing->monthsTerm;
+    const int term = sale.financing->installments.size();
     const auto replace = [&html](const QString &key, const QString &value) {
         html.replace(QStringLiteral("{{%1}}").arg(key), value.toHtmlEscaped());
     };
@@ -92,9 +128,17 @@ QString paymentPage(const QString &sourceTemplate, const application::SaleRegist
     return html;
 }
 
+QString buildSinglePageHtml(const QString &style, const QString &pageBody)
+{
+    return QStringLiteral(
+               "<!DOCTYPE html><html><head><meta charset=\"utf-8\"/>"
+               "<style>%1</style></head><body>%2</body></html>")
+        .arg(style, pageBody);
+}
+
 } // namespace
 
-QString PromissoryNotePrinter::renderHtml(const application::SaleRegistrationDto &sale,
+QStringList PromissoryNotePrinter::renderHtml(const application::SaleRegistrationDto &sale,
                                           QString *errorMessage)
 {
     if (errorMessage)
@@ -111,14 +155,21 @@ QString PromissoryNotePrinter::renderHtml(const application::SaleRegistrationDto
     }
 
     QString templateError;
-    const QString noteTemplate = loadTemplate(&templateError);
-    if (noteTemplate.isEmpty()) {
+    const QString rawTemplate = loadTemplate(&templateError);
+    if (rawTemplate.isEmpty()) {
         if (errorMessage)
             *errorMessage = templateError;
         return {};
     }
 
-    QStringList pages;
+    const TemplateParts parts = splitTemplate(rawTemplate);
+    if (parts.body.isEmpty()) {
+        if (errorMessage)
+            *errorMessage = QStringLiteral("La plantilla del pagaré no tiene contenido válido.");
+        return {};
+    }
+
+    QStringList renderedPages;
     int pageIndex = 1;
     for (const application::SaleInstallmentDto &installment : sale.financing->installments) {
         if (!installment.dueDate.isValid() || installment.expectedAmount < 0.0) {
@@ -127,38 +178,55 @@ QString PromissoryNotePrinter::renderHtml(const application::SaleRegistrationDto
             return {};
         }
 
-        const QString page = paymentPage(noteTemplate, sale, installment, pageIndex++);
+        const QString page = paymentPage(parts.body, sale, installment, pageIndex++);
         if (page.isEmpty()) {
             if (errorMessage)
                 *errorMessage = QStringLiteral("No se pudieron completar todos los campos del pagaré.");
             return {};
         }
-        pages << page;
+        renderedPages << buildSinglePageHtml(parts.style, page);
     }
-    return QStringLiteral("<!DOCTYPE html><html><head><meta charset=\"utf-8\"/></head><body>%1</body></html>")
-        .arg(pages.join(QStringLiteral("<div style=\"page-break-before: always\"></div>")));
+
+    return renderedPages;
 }
 
 PromissoryNotePrinter::Outcome PromissoryNotePrinter::generatePdf(
     const application::SaleRegistrationDto &sale, const QString &outputPath) const
 {
     Outcome outcome;
-    const QString html = renderHtml(sale, &outcome.errorMessage);
-    if (html.isEmpty())
+    const QStringList renderedPages = renderHtml(sale, &outcome.errorMessage);
+    if (renderedPages.isEmpty())
         return outcome;
 
     QPrinter printer(QPrinter::HighResolution);
     printer.setOutputFormat(QPrinter::PdfFormat);
     printer.setOutputFileName(outputPath);
-    printer.setPageSize(QPageSize(QPageSize::A4));
-    printer.setPageMargins(QMarginsF(10, 10, 10, 10), QPageLayout::Millimeter);
+    printer.setPageSize(QPageSize(QPageSize::Letter));
+    printer.setPageMargins(QMarginsF(7.62, 7.62, 7.62, 7.62), QPageLayout::Millimeter);
+    printer.setColorMode(QPrinter::Color);
 
-    QTextDocument document;
-    document.setDefaultFont(QFont(QStringLiteral("Arial"), 9));
-    document.setDocumentMargin(0);
-    document.setHtml(html);
-    document.setPageSize(printer.pageRect(QPrinter::Point).size());
-    document.print(&printer);
+    QTextDocument fullDocument;
+    fullDocument.setDefaultFont(QFont(QStringLiteral("Segoe UI"), 9));
+    fullDocument.setDocumentMargin(0);
+    fullDocument.setUseDesignMetrics(true);
+    fullDocument.setPageSize(printer.pageRect(QPrinter::Inch).size() * 96.0);
+
+    for (int i = 0; i < renderedPages.size(); ++i) {
+        if (i == 0) {
+            fullDocument.setHtml(renderedPages.at(i));
+        } else {
+            QTextCursor cursor(&fullDocument);
+            cursor.movePosition(QTextCursor::End);
+
+            QTextBlockFormat breakFormat;
+            breakFormat.setPageBreakPolicy(QTextFormat::PageBreak_AlwaysBefore);
+            cursor.insertBlock(breakFormat);
+            cursor.insertHtml(renderedPages.at(i));
+        }
+    }
+
+    fullDocument.print(&printer);
+
     outcome.ok = true;
     return outcome;
 }

@@ -283,6 +283,7 @@ CREATE TABLE sale_payments (
         status IN ('Pendiente', 'Pagado', 'Parcial', 'Atrasado', 'Adelantado', 'Refinanciado')
     ),
     is_partial BOOLEAN DEFAULT FALSE,
+    is_extraordinary BOOLEAN NOT NULL DEFAULT FALSE,
     is_waived BOOLEAN DEFAULT FALSE,
     payment_method VARCHAR(30),
     reference_number VARCHAR(100), 

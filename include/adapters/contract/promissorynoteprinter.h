@@ -20,7 +20,7 @@ public:
 
     // Exposed to allow deterministic testing of the generated document without
     // opening a platform print dialog.
-    static QString renderHtml(const application::SaleRegistrationDto &sale,
+    static QStringList renderHtml(const application::SaleRegistrationDto &sale,
                               QString *errorMessage = nullptr);
 };
 

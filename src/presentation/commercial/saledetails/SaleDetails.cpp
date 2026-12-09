@@ -337,7 +337,9 @@ void SaleDetails::showSaleDetails(const application::CommercialSaleDetailsDto &d
             Qt::UserRole + 1, displayedOutstandingBalance);
         ui->paymentsTable->item(row, ColLetter)->setData(
             Qt::UserRole + 2, paymentFilterState(payment));
-        setText(ColStatus, payment.status);
+        setText(ColStatus, payment.isExtraordinary
+                       ? QStringLiteral("Extraordinario · %1").arg(payment.status)
+                       : payment.status);
         setText(ColPaymentMethod, payment.paymentMethod);
         setText(ColScheduledDate, displayDate(payment.scheduledDate));
         setText(ColPaidDate, displayDate(payment.paidDate));

@@ -62,6 +62,7 @@ struct SaleInstallmentDto
     double lateFee = 0.0;
     QDate paidDate;
     QString status;
+    bool isExtraordinary = false;
 };
 
 // Values are explicit snapshots from the sale form or a later financing

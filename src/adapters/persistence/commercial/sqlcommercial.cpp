@@ -69,6 +69,7 @@ enum PaymentColumn {
     PaymentStatus,
     PaymentReferenceNumber,
     PaymentInterestIva,
+    PaymentExtraordinary,
 };
 
 enum RegistrationDetailsColumn {
@@ -229,7 +230,8 @@ SELECT id,
        late_fee,
        status,
        reference_number,
-       interest_iva_allocation
+       interest_iva_allocation,
+       is_extraordinary
   FROM sale_payments
  WHERE sale_folio = :folio
  ORDER BY installment_number, id
@@ -837,6 +839,8 @@ application::CommercialSaleDetailsDto SqlCommercial::saleDetails(int folio, QStr
                                 !paymentsQuery.value(PaymentInterestIva).isNull();
                             payment.interestIvaAllocation =
                                 paymentsQuery.value(PaymentInterestIva).toDouble();
+                            payment.isExtraordinary =
+                                paymentsQuery.value(PaymentExtraordinary).toBool();
                             payment.remainingBalance =
                                 paymentsQuery.value(PaymentRemainingBalance).toDouble();
                             payment.vehicleAcquired = sale.vehicleAcquired;
@@ -1051,7 +1055,7 @@ application::CommercialSaleRegistrationDetailsDto SqlCommercial::saleRegistratio
                             if (!installmentsQuery.prepare(QStringLiteral(
                                     "SELECT installment_number, scheduled_date, expected_amount, "
                                     "capital_allocation, interest_allocation, remaining_balance, "
-                                    "paid_amount, late_fee, paid_date, status "
+                                    "paid_amount, late_fee, paid_date, status, is_extraordinary "
                                     "FROM sale_payments WHERE sale_folio = :folio "
                                     "ORDER BY scheduled_date, id"))) {
                                 failure = installmentsQuery.lastError().text();
@@ -1077,6 +1081,7 @@ application::CommercialSaleRegistrationDetailsDto SqlCommercial::saleRegistratio
                                         installment.lateFee = installmentsQuery.value(7).toDouble();
                                         installment.paidDate = installmentsQuery.value(8).toDate();
                                         installment.status = installmentsQuery.value(9).toString();
+                                        installment.isExtraordinary = installmentsQuery.value(10).toBool();
                                         financing.installments << installment;
                                     }
                                 }

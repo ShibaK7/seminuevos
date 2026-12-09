@@ -1,7 +1,9 @@
 #include "saledetailsview.h"
+#include "adapters/contract/paymentnotetemplate.h"
 #include "adapters/contract/promissorynoteprinter.h"
 #include "application/commercial/services/refinancingcalculator.h"
 #include "domain/common/value_objects/enums.h"
+#include "presentation/commercial/registration/extrapaymentdialog.h"
 #include "presentation/common/forms/formsupport.h"
 #include "ui_saledetailsview.h"
 
@@ -26,6 +28,8 @@
 #include <QTextEdit>
 #include <QtMath>
 #include <QUrl>
+
+#include <algorithm>
 
 SaleDetailsView::SaleDetailsView(QWidget *parent)
     : QWidget(parent)
@@ -69,6 +73,7 @@ SaleDetailsView::SaleDetailsView(QWidget *parent)
     ui->financingCard->setVisible(false);
     ui->refinancingCard->setVisible(false);
     ui->paymentsCard->setVisible(false);
+    ui->addExtraPaymentButton->setVisible(false);
 
     for (QDoubleSpinBox *spin : {ui->subtotalSpin, ui->ivaSpin, ui->totalSpin, ui->maintenanceSpin,
                                  ui->salePriceSpin, ui->depositSpin, ui->financingSpin,
@@ -116,6 +121,7 @@ SaleDetailsView::SaleDetailsView(QWidget *parent)
     ui->paymentsTable->verticalHeader()->setVisible(false);
     ui->paymentsTable->setEditTriggers(QAbstractItemView::NoEditTriggers);
     ui->printButton->setEnabled(false);
+    ui->addExtraPaymentButton->setVisible(false);
 
     ui->dateEdit->setMaximumDate(QDate::currentDate());
     ui->dateEdit->setDate(QDate::currentDate());
@@ -304,6 +310,7 @@ void SaleDetailsView::onPaymentTypeChanged()
     ui->financingCard->setVisible(isCredit);
     ui->paymentsCard->setVisible(isCredit);
     ui->printButton->setVisible(isCredit);
+    ui->addExtraPaymentButton->setVisible(false);
     if (!isCredit)
         ui->printButton->setEnabled(false);
     if (isCredit) {
@@ -343,6 +350,7 @@ void SaleDetailsView::invalidatePaymentProjection()
         ui->finalPriceSpin->setValue(0.0);
     ui->refinancingTotalAmpuntSpin->setValue(0.0);
     ui->printButton->setEnabled(false);
+    ui->addExtraPaymentButton->setVisible(false);
     if (ui->paymentsTable->model())
         ui->paymentsTable->model()->removeRows(0, ui->paymentsTable->model()->rowCount());
     m_projectionInstallments.clear();
@@ -351,6 +359,13 @@ void SaleDetailsView::invalidatePaymentProjection()
 }
 
 void SaleDetailsView::calculatePaymentProjection()
+{
+    if (!m_refinancingMode)
+        m_extraPaymentCommitments.clear();
+    rebuildPaymentProjection();
+}
+
+void SaleDetailsView::rebuildPaymentProjection()
 {
     const int months = m_refinancingMode ? ui->refinancingMonthsSpin->value()
                                          : ui->monthsSpin->value();
@@ -382,6 +397,7 @@ void SaleDetailsView::calculatePaymentProjection()
         if (!m_refinancingMode)
             ui->finalPriceSpin->setValue(0.0);
         ui->printButton->setEnabled(false);
+        ui->addExtraPaymentButton->setVisible(false);
         ui->calculateProjectionButton->setToolTip(
             QStringLiteral("Captura un monto financiado y un plazo mayor que cero."));
         if (m_refinancingMode)
@@ -390,28 +406,74 @@ void SaleDetailsView::calculatePaymentProjection()
     }
 
     ui->calculateProjectionButton->setToolTip(QString());
-    double balance = principal;
-    double installmentTotal = 0.0;
+    struct ProjectionEvent {
+        QDate date;
+        bool extraordinary = false;
+        double amount = 0.0;
+    };
     const QDate firstDueDate = (m_refinancingMode ? QDate::currentDate() : ui->dateEdit->date())
                                    .addMonths(1);
+    QList<ProjectionEvent> events;
+    for (int month = 0; month < months; ++month)
+        events << ProjectionEvent{firstDueDate.addMonths(month), false, 0.0};
+    if (!m_refinancingMode) {
+        for (const application::SaleInstallmentDto &commitment : m_extraPaymentCommitments)
+            events << ProjectionEvent{commitment.dueDate, true, commitment.expectedAmount};
+    }
+    std::stable_sort(events.begin(), events.end(), [](const ProjectionEvent &left,
+                                                       const ProjectionEvent &right) {
+        if (left.date != right.date)
+            return left.date < right.date;
+        return !left.extraordinary && right.extraordinary;
+    });
+
+    double balance = principal;
+    double installmentTotal = 0.0;
+    int regularPaymentsRemaining = months;
+    int displayNumber = 0;
     const QLocale locale(QLocale::Spanish, QLocale::Mexico);
 
-    for (int month = 1; month <= months; ++month) {
+    for (const ProjectionEvent &event : events) {
         const double openingBalance = balance;
-        const double interest = qRound64(balance * monthlyRate * 100.0) / 100.0;
-        const double capital = month == months
-            ? balance
-            : qMin(balance, qRound64((principal / months) * 100.0) / 100.0);
-        const double interestIva = includeInterestIva
-            ? qRound64(interest * 0.16 * 100.0) / 100.0
-            : 0.0;
-        const double payment = qRound64((capital + interest + interestIva) * 100.0) / 100.0;
+        double capital = 0.0;
+        double interest = 0.0;
+        double interestIva = 0.0;
+        double payment = 0.0;
+
+        if (event.extraordinary) {
+            if (qRound64(event.amount * 100.0) > qRound64(balance * 100.0)) {
+                model->removeRows(0, model->rowCount());
+                m_projectionInstallments.clear();
+                ui->finalPriceSpin->setValue(0.0);
+                ui->refinancingTotalAmpuntSpin->setValue(0.0);
+                ui->printButton->setEnabled(false);
+                ui->addExtraPaymentButton->setVisible(false);
+                if (m_refinancingMode)
+                    emit refinancingProjectionReady(false);
+                ui->calculateProjectionButton->setToolTip(
+                    QStringLiteral("Un pago extraordinario no puede superar el capital insoluto en su fecha compromiso."));
+                return;
+            }
+            capital = event.amount;
+            payment = event.amount;
+        } else {
+            interest = qRound64(balance * monthlyRate * 100.0) / 100.0;
+            capital = regularPaymentsRemaining == 1
+                          ? balance
+                          : qMin(balance, qRound64((balance / regularPaymentsRemaining) * 100.0) / 100.0);
+            interestIva = includeInterestIva
+                              ? qRound64(interest * 0.16 * 100.0) / 100.0
+                              : 0.0;
+            payment = qRound64((capital + interest + interestIva) * 100.0) / 100.0;
+            --regularPaymentsRemaining;
+        }
+
         balance = qMax(0.0, qRound64((balance - capital) * 100.0) / 100.0);
         installmentTotal += payment;
 
         QList<QString> values = {
-            QString::number(month),
-            firstDueDate.addMonths(month - 1).toString(QStringLiteral("dd/MM/yyyy")),
+            QString::number(++displayNumber),
+            event.date.toString(QStringLiteral("dd/MM/yyyy")),
             locale.toCurrencyString(openingBalance),
             locale.toCurrencyString(capital),
             locale.toCurrencyString(interest)
@@ -422,6 +484,11 @@ void SaleDetailsView::calculatePaymentProjection()
         QList<QStandardItem *> row;
         for (const QString &value : values)
             row << new QStandardItem(value);
+        if (event.extraordinary) {
+            for (QStandardItem *item : row)
+                item->setBackground(QColor(QStringLiteral("#eef6ff")));
+            row.first()->setToolTip(QStringLiteral("Abono extraordinario a capital; no genera intereses."));
+        }
         const int paymentColumn = includeInterestIva ? 6 : 5;
         auto *monthlyPaymentItem = row.at(paymentColumn);
         monthlyPaymentItem->setForeground(QColor(QStringLiteral("#1769aa")));
@@ -429,16 +496,16 @@ void SaleDetailsView::calculatePaymentProjection()
         monthlyPaymentFont.setBold(true);
         monthlyPaymentItem->setFont(monthlyPaymentFont);
         model->appendRow(row);
-
         ui->paymentsTable->resizeColumnToContents(0);
 
         application::SaleInstallmentDto installment;
-        installment.number = month;
-        installment.dueDate = firstDueDate.addMonths(month - 1);
+        installment.number = displayNumber;
+        installment.dueDate = event.date;
         installment.expectedAmount = payment;
         installment.capitalAllocation = capital;
         installment.interestAllocation = interest;
         installment.remainingBalance = balance;
+        installment.isExtraordinary = event.extraordinary;
         m_projectionInstallments << installment;
     }
 
@@ -449,6 +516,9 @@ void SaleDetailsView::calculatePaymentProjection()
         ui->finalPriceSpin->setValue(ui->depositSpin->value() + installmentTotal);
     }
     ui->printButton->setEnabled(!m_projectionInstallments.isEmpty());
+    ui->addExtraPaymentButton->setVisible(
+        !m_refinancingMode && selectedPaymentType() == domain::PaymentType::Credito
+        && !m_projectionInstallments.isEmpty());
 }
 
 void SaleDetailsView::printProjectedPromissoryNotes()
@@ -476,6 +546,7 @@ void SaleDetailsView::printProjectedPromissoryNotes()
 
     PromissoryNotePrinter printer;
     const PromissoryNotePrinter::Outcome outcome = printer.generatePdf(sale, outputPath);
+
     if (!outcome.ok) {
         QMessageBox::warning(this, QStringLiteral("Pagarés"), outcome.errorMessage);
         return;
@@ -636,6 +707,7 @@ void SaleDetailsView::resetForm()
     m_vendorDropdownRequested = false;
     m_financingInitialized = false;
     m_projectionInstallments.clear();
+    m_extraPaymentCommitments.clear();
     m_vehicleMatches.clear();
     m_vendorMatches.clear();
     m_buyerMatches.clear();
@@ -884,6 +956,7 @@ void SaleDetailsView::showSavedSale(
         check->setEnabled(false);
     ui->calculateProjectionButton->hide();
     ui->printButton->hide();
+    ui->addExtraPaymentButton->hide();
     ui->paymentsTable->setEditTriggers(QAbstractItemView::NoEditTriggers);
 }
 
@@ -920,6 +993,7 @@ void SaleDetailsView::beginRefinancingMode()
     ui->calculateProjectionButton->setEnabled(true);
     ui->printButton->show();
     ui->printButton->setEnabled(false);
+    ui->addExtraPaymentButton->hide();
     ui->paymentsTable->model()->removeRows(0, ui->paymentsTable->model()->rowCount());
     m_projectionInstallments.clear();
     ui->refinancingTotalAmpuntSpin->setValue(0.0);
@@ -1008,9 +1082,14 @@ application::SaleRegistrationDto SaleDetailsView::registrationForm() const
         financing.amountToFinance = ui->financingSpin->value();
         financing.interestRatePercent = ui->interestRateSpin->value();
         financing.monthsTerm = ui->monthsSpin->value();
-        financing.monthlyPayment = m_projectionInstallments.isEmpty()
-            ? 0.0 : m_projectionInstallments.first().expectedAmount;
-        financing.finalPrice = ui->finalPriceSpin->value();
+        financing.monthlyPayment = 0.0;
+        double projectedTotal = 0.0;
+        for (const application::SaleInstallmentDto &installment : m_projectionInstallments) {
+            projectedTotal += installment.expectedAmount;
+            if (!installment.isExtraordinary && financing.monthlyPayment == 0.0)
+                financing.monthlyPayment = installment.expectedAmount;
+        }
+        financing.finalPrice = financing.downPayment + projectedTotal;
         financing.installments = m_projectionInstallments;
 
         const application::CounterpartyDto guarantor = counterpartyForm(true);
@@ -1112,6 +1191,7 @@ void SaleDetailsView::resetVehicleSelection()
     m_vehicleFolio = -1;
     m_selectedVehicle = application::SaleVehicleOptionDto();
     m_financingInitialized = false;
+    m_extraPaymentCommitments.clear();
     {
         const QSignalBlocker ivaBlocker(ui->ivaCheckBox);
         const QSignalBlocker maintenanceBlocker(ui->maintenanceCheckBox);
@@ -1182,6 +1262,8 @@ void SaleDetailsView::updateDepositLabel()
 
 void SaleDetailsView::applyVehicle(const application::SaleVehicleOptionDto &vehicle)
 {
+    if (m_vehicleFolio != vehicle.folio)
+        m_extraPaymentCommitments.clear();
     m_vehicleFolio = vehicle.folio;
     m_selectedVehicle = vehicle;
     m_financingInitialized = false;
@@ -1217,3 +1299,57 @@ void SaleDetailsView::selectVehicle(const QString &displayText)
         }
     }
 }
+
+void SaleDetailsView::on_addExtraPaymentButton_clicked()
+{
+    if (m_refinancingMode || m_projectionInstallments.isEmpty())
+        return;
+
+    QDate firstRegularDate;
+    QDate lastRegularDate;
+    for (const application::SaleInstallmentDto &installment : m_projectionInstallments) {
+        if (installment.isExtraordinary)
+            continue;
+        if (!firstRegularDate.isValid())
+            firstRegularDate = installment.dueDate;
+        lastRegularDate = installment.dueDate;
+    }
+    if (!firstRegularDate.isValid() || !lastRegularDate.isValid())
+        return;
+
+    extrapaymentdialog dialog(firstRegularDate, lastRegularDate, this);
+    if (dialog.exec() != QDialog::Accepted)
+        return;
+
+    const QDate commitmentDate = dialog.commitmentDate();
+    const double amount = dialog.amount();
+    if (amount <= 0.0) {
+        QMessageBox::warning(this, QStringLiteral("Pago adicional"),
+                             QStringLiteral("El monto del abono debe ser mayor que cero."));
+        return;
+    }
+
+    double outstandingAtDate = ui->financingSpin->value();
+    for (const application::SaleInstallmentDto &installment : m_projectionInstallments) {
+        if (installment.dueDate > commitmentDate)
+            break;
+        outstandingAtDate = installment.remainingBalance;
+    }
+    if (qRound64(amount * 100.0) > qRound64(outstandingAtDate * 100.0)) {
+        QMessageBox::warning(
+            this, QStringLiteral("Pago adicional"),
+            QStringLiteral("El abono no puede ser mayor que el capital insoluto para esa fecha (%1).")
+                .arg(QLocale(QLocale::Spanish, QLocale::Mexico)
+                         .toCurrencyString(outstandingAtDate)));
+        return;
+    }
+
+    application::SaleInstallmentDto commitment;
+    commitment.dueDate = commitmentDate;
+    commitment.expectedAmount = amount;
+    commitment.capitalAllocation = amount;
+    commitment.isExtraordinary = true;
+    m_extraPaymentCommitments << commitment;
+    rebuildPaymentProjection();
+}
+

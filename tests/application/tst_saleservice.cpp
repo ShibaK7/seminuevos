@@ -506,6 +506,65 @@ private slots:
         QCOMPARE(repository.registerCalls, 0);
     }
 
+    void creditSaleAcceptsExtraCommitmentsBeyondTheRegularTerm()
+    {
+        FakeSaleRepository repository;
+        FakeCounterpartyDirectory counterparties;
+        application::SaleService service(repository, counterparties);
+        application::SaleRegistrationDto sale = validCashSale();
+        sale.buyer.counterpartyId = 10;
+        sale.buyer.nationalId = QStringLiteral("BUYER-10");
+        sale.paymentType = domain::PaymentType::Credito;
+        sale.paymentMethod.reset();
+        sale.totalAmount = 100000.0;
+
+        application::SaleFinancingDto financing;
+        financing.downPayment = 20000.0;
+        financing.downPaymentMethod = domain::PaymentMethod::Transferencia;
+        financing.amountToFinance = 80000.0;
+        financing.interestRatePercent = 3.0;
+        financing.monthsTerm = 2;
+        financing.monthlyPayment = 40000.0;
+        financing.finalPrice = 105000.0;
+        application::SaleBuyerDto guarantor = sale.buyer;
+        guarantor.counterpartyId = 11;
+        guarantor.fullName = QStringLiteral("Aval Ejemplo");
+        guarantor.nationalId = QStringLiteral("GUARANTOR-11");
+        financing.guarantor = guarantor;
+
+        application::SaleInstallmentDto first;
+        first.number = 1;
+        first.dueDate = QDate(2026, 12, 15);
+        first.expectedAmount = 40000.0;
+        first.capitalAllocation = 40000.0;
+        first.remainingBalance = 40000.0;
+        financing.installments << first;
+        application::SaleInstallmentDto extra;
+        extra.number = 2;
+        extra.dueDate = QDate(2026, 12, 20);
+        extra.expectedAmount = 5000.0;
+        extra.capitalAllocation = 5000.0;
+        extra.remainingBalance = 35000.0;
+        extra.isExtraordinary = true;
+        financing.installments << extra;
+        application::SaleInstallmentDto second;
+        second.number = 3;
+        second.dueDate = QDate(2027, 1, 15);
+        second.expectedAmount = 40000.0;
+        second.capitalAllocation = 35000.0;
+        second.interestAllocation = 5000.0;
+        second.remainingBalance = 0.0;
+        financing.installments << second;
+        sale.financing = financing;
+
+        const auto result = service.registerSale(sale);
+
+        QCOMPARE(result.status, application::SaleRegistrationResultDto::Status::Registered);
+        QCOMPARE(repository.registerCalls, 1);
+        QCOMPARE(repository.lastSale.financing->installments.size(), 3);
+        QVERIFY(repository.lastSale.financing->installments.at(1).isExtraordinary);
+    }
+
     void creditRejectsMatchingBuyerAndGuarantorNationalIdsRegardlessOfCase()
     {
         FakeSaleRepository repository;

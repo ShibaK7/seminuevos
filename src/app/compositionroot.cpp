@@ -125,13 +125,14 @@ bool ensureExtraordinaryPaymentStatus(QSqlDatabase &db, QString *error)
         return false;
     error->clear();
 
-    QSqlQuery constraint(db);
-    if (!constraint.exec(QStringLiteral(
+        QSqlQuery constraint(db);
+        if (!constraint.exec(QStringLiteral(
             "SELECT EXISTS ("
             "SELECT 1 FROM pg_constraint "
             "WHERE conrelid = to_regclass('sale_payments') "
             "AND contype = 'c' "
-            "AND pg_get_constraintdef(oid) LIKE '%Adelantado%')"))) {
+            "AND pg_get_constraintdef(oid) LIKE '%Adelantado%' "
+            "AND pg_get_constraintdef(oid) LIKE '%Refinanciado%')"))) {
         *error = constraint.lastError().text();
         return false;
     }
@@ -157,7 +158,7 @@ bool ensureExtraordinaryPaymentStatus(QSqlDatabase &db, QString *error)
                    "ALTER TABLE sale_payments "
                    "ADD CONSTRAINT sale_payments_status_check "
                    "CHECK (status IN ('Pendiente', 'Pagado', 'Parcial', "
-                   "'Atrasado', 'Adelantado'))"))) {
+                   "'Atrasado', 'Adelantado', 'Refinanciado'))"))) {
         *error = migration.lastError().text();
     }
     migration.finish();
@@ -263,6 +264,13 @@ bool CompositionRoot::start()
                     .arg(migrationError));
             return false;
         }
+        /*if (!ensureExtraordinaryProjectionColumn(db, &migrationError)) {
+            QMessageBox::critical(
+                nullptr, QStringLiteral("Error de base de datos"),
+                QStringLiteral("No se pudo habilitar el tipo de cuota extraordinaria. %1")
+                    .arg(migrationError));
+            return false;
+        }*/
 
         if (m_settings.seedTestUsers) {
             const DevSeeder::Result seed = DevSeeder::run(db, m_hasher);
