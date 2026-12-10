@@ -263,13 +263,15 @@ bool latePartialBalanceIncludingAdvances(
 bool recalculateRemainingInstallments(
     double principal, int installmentCount, double monthlyInterestRatePercent,
     bool includeInterestIva, QList<RecalculatedInstallment> *installments,
-    QString *error)
+    QString *error, const QList<double> &principalReductions)
 {
     if (!installments || installmentCount <= 0 || !std::isfinite(principal)
         || principal <= 0.0
         || principal > static_cast<double>(kMaximumMoneyCents) / 100.0
         || !std::isfinite(monthlyInterestRatePercent)
-        || monthlyInterestRatePercent < 0.0 || monthlyInterestRatePercent > 1000.0) {
+        || monthlyInterestRatePercent < 0.0 || monthlyInterestRatePercent > 1000.0
+        || (!principalReductions.isEmpty()
+            && principalReductions.size() != installmentCount)) {
         if (error)
             *error = QStringLiteral(
                 "No se pudo recalcular el calendario: el saldo, el plazo o la tasa no son válidos.");
@@ -288,6 +290,18 @@ bool recalculateRemainingInstallments(
     QList<RecalculatedInstallment> result;
     result.reserve(installmentCount);
     for (int month = 1; month <= installmentCount; ++month) {
+        if (!principalReductions.isEmpty()) {
+            qint64 reductionCents = 0;
+            if (!toCents(principalReductions.at(month - 1), &reductionCents)
+                || reductionCents > balanceCents) {
+                if (error)
+                    *error = QStringLiteral(
+                        "El abono adelantado excede el saldo insoluto de la mensualidad.");
+                return false;
+            }
+            balanceCents -= reductionCents;
+        }
+
         const int paymentsRemaining = installmentCount - month + 1;
         const qint64 capitalCents = month == installmentCount
             ? balanceCents

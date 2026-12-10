@@ -1884,7 +1884,7 @@ private slots:
         QVERIFY(updateFinancingButton);
         QVERIFY(!updateFinancingButton->isHidden());
         QCOMPARE(administrator.findChild<QLabel *>(QStringLiteral("paymentsTitle"))->text(),
-                 QStringLiteral("Pagos realizados (2) | Restantes (3)"));
+                 QStringLiteral("Cobros realizados (2) | Restantes (3)"));
         QCOMPARE(administrator.findChild<QLabel *>(QStringLiteral("vehicleValue"))->text(),
                  QStringLiteral("Seat Peugeot 208 Allure"));
         const QLocale mx(QLocale::Spanish, QLocale::Mexico);

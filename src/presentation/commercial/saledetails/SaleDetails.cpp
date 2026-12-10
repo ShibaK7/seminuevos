@@ -292,7 +292,7 @@ void SaleDetails::showSaleDetails(const application::CommercialSaleDetailsDto &d
         details.payments.cbegin(), details.payments.cend(), isRecordedPayment);
     const qsizetype remainingPaymentCount = details.payments.size() - realizedPaymentCount;
     ui->paymentsTitle->setText(
-        QStringLiteral("Pagos realizados (%1) | Restantes (%2)")
+        QStringLiteral("Cobros realizados (%1) | Restantes (%2)")
             .arg(realizedPaymentCount)
             .arg(remainingPaymentCount));
 
