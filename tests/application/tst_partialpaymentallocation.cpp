@@ -223,6 +223,43 @@ private slots:
         QCOMPARE(installments.first().remainingBalance, 83099.06);
     }
 
+    void recalculatesEachPendingInstallmentAfterMatchingAdvanceReduction()
+    {
+        QList<application::RecalculatedInstallment> installments;
+        QString error;
+
+        QVERIFY2(application::recalculateRemainingInstallments(
+                     10000.0, 2, 3.0, true, &installments, &error,
+                     {1000.0, 0.0}),
+                 qPrintable(error));
+        QCOMPARE(installments.at(0).capitalAllocation, 4500.0);
+        QCOMPARE(installments.at(0).interestAllocation, 270.0);
+        QCOMPARE(installments.at(0).interestIvaAllocation, 43.2);
+        QCOMPARE(installments.at(0).expectedAmount, 4813.2);
+        QCOMPARE(installments.at(0).remainingBalance, 4500.0);
+        QCOMPARE(installments.at(1).capitalAllocation, 4500.0);
+        QCOMPARE(installments.at(1).interestAllocation, 135.0);
+        QCOMPARE(installments.at(1).interestIvaAllocation, 21.6);
+        QCOMPARE(installments.at(1).remainingBalance, 0.0);
+
+        QVERIFY2(application::recalculateRemainingInstallments(
+                     10000.0, 1, 3.0, false, &installments, &error,
+                     {5000.0}),
+                 qPrintable(error));
+        QCOMPARE(installments.first().capitalAllocation, 5000.0);
+        QCOMPARE(installments.first().interestAllocation, 150.0);
+        QCOMPARE(installments.first().interestIvaAllocation, 0.0);
+        QCOMPARE(installments.first().expectedAmount, 5150.0);
+        QCOMPARE(installments.first().remainingBalance, 0.0);
+
+        QVERIFY(!application::recalculateRemainingInstallments(
+            10000.0, 2, 3.0, false, &installments, &error, {1000.0}));
+        QVERIFY(!error.isEmpty());
+        QVERIFY(!application::recalculateRemainingInstallments(
+            10000.0, 1, 3.0, false, &installments, &error, {10000.01}));
+        QVERIFY(!error.isEmpty());
+    }
+
     void recalculateRemainingInstallmentsMatchesOriginalProjection()
     {
         QList<application::RecalculatedInstallment> installments;

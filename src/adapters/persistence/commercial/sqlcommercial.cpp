@@ -3,6 +3,8 @@
 #include "adapters/persistence/connectionpool.h"
 #include "application/commercial/partialpaymentallocation.h"
 
+#include <QDate>
+#include <QSet>
 #include <QtGlobal>
 
 #include <QSqlDatabase>
@@ -485,48 +487,30 @@ bool recordLatePartialPayment(QSqlDatabase &db,
                         .arg(allocationError));
     }
 
-    // Los abonos de todos los pagos extraordinarios registrados se incorporan
-    // una sola vez al saldo inicial, sin depender de su posición o fecha.
-    // El texto de notas también identifica estos pagos en datos previos a la
-    // normalización del estado Adelantado.
-    QSqlQuery outstandingAdvances(db);
-    if (!outstandingAdvances.prepare(QStringLiteral(
-            "SELECT id, capital_allocation "
-            "FROM sale_payments "
-            "WHERE sale_folio = :sale_folio "
-            "AND (UPPER(BTRIM(status)) = 'ADELANTADO' "
-            "OR notes = 'Pago a Capital Extraordinario') "
-            "ORDER BY id FOR UPDATE"))) {
-        return fail(outstandingAdvances.lastError().text());
-    }
-    outstandingAdvances.bindValue(QStringLiteral(":sale_folio"), payment.saleFolio);
-    if (!outstandingAdvances.exec())
-        return fail(outstandingAdvances.lastError().text());
-    QList<application::RecordedAdvanceCapital> advances;
-    while (outstandingAdvances.next()) {
-        application::RecordedAdvanceCapital advance;
-        advance.paymentId = outstandingAdvances.value(0).toInt();
-        advance.capitalAllocation = outstandingAdvances.value(1).toDouble();
-        advances << advance;
-    }
-    outstandingAdvances.finish();
-
     double outstandingBalance = 0.0;
     QString balanceError;
-    if (!application::latePartialBalanceIncludingAdvances(
+    if (!application::latePartialRemainingBalance(
             remainingBalance + capitalAllocation, allocation.paidCapital,
-            payment.lateFee, advances, &outstandingBalance, &balanceError)) {
+            payment.lateFee, &outstandingBalance, &balanceError)) {
         return fail(QStringLiteral("No se pudo actualizar el saldo insoluto: %1")
                         .arg(balanceError));
     }
 
     QSqlQuery futurePayments(db);
     if (!futurePayments.prepare(QStringLiteral(
-            "SELECT id, expected_amount FROM sale_payments "
-            "WHERE sale_folio = :sale_folio AND id <> :id AND paid_date IS NULL "
-            "AND paid_amount = 0 AND (scheduled_date > :scheduled_date "
-            "OR (scheduled_date = :scheduled_date AND id > :id)) "
-            "ORDER BY scheduled_date, id FOR UPDATE"))) {
+            "SELECT payment.id, payment.expected_amount, payment.scheduled_date, "
+            "payment.status, COALESCE((SELECT SUM(advance.capital_allocation) "
+            "FROM sale_payments advance "
+            "WHERE advance.sale_folio = payment.sale_folio "
+            "AND advance.scheduled_date = payment.scheduled_date "
+            "AND UPPER(BTRIM(advance.status)) = 'ADELANTADO' "
+            "AND advance.paid_date IS NOT NULL AND advance.paid_amount > 0), 0) "
+            "FROM sale_payments payment "
+            "WHERE payment.sale_folio = :sale_folio AND payment.id <> :id "
+            "AND payment.paid_date IS NULL AND payment.paid_amount = 0 "
+            "AND (payment.scheduled_date > :scheduled_date "
+            "OR (payment.scheduled_date = :scheduled_date AND payment.id > :id)) "
+            "ORDER BY payment.scheduled_date, payment.id FOR UPDATE"))) {
         return fail(futurePayments.lastError().text());
     }
     futurePayments.bindValue(QStringLiteral(":sale_folio"), payment.saleFolio);
@@ -535,10 +519,22 @@ bool recordLatePartialPayment(QSqlDatabase &db,
     if (!futurePayments.exec())
         return fail(futurePayments.lastError().text());
     QList<int> futureIds;
+    QList<double> principalReductions;
     qint64 oldFutureExpectedCents = 0;
+    QSet<QDate> adjustedScheduleDates;
     while (futurePayments.next()) {
         futureIds << futurePayments.value(0).toInt();
         oldFutureExpectedCents += qRound64(futurePayments.value(1).toDouble() * 100.0);
+        const QDate futureScheduledDate = futurePayments.value(2).toDate();
+        const bool pending = futurePayments.value(3).toString().trimmed().compare(
+                                 QStringLiteral("Pendiente"), Qt::CaseInsensitive) == 0;
+        const bool firstPendingForDate =
+            pending && !adjustedScheduleDates.contains(futureScheduledDate);
+        principalReductions << (firstPendingForDate
+                                    ? futurePayments.value(4).toDouble()
+                                    : 0.0);
+        if (firstPendingForDate)
+            adjustedScheduleDates.insert(futureScheduledDate);
     }
     futurePayments.finish();
 
@@ -547,7 +543,8 @@ bool recordLatePartialPayment(QSqlDatabase &db,
         QString recalculationError;
         if (!application::recalculateRemainingInstallments(
                 outstandingBalance, futureIds.size(), interestRatePercent,
-                includeInterestIva, &recalculated, &recalculationError)) {
+                includeInterestIva, &recalculated, &recalculationError,
+                principalReductions)) {
             return fail(recalculationError);
         }
     }

@@ -64,7 +64,8 @@ struct RecalculatedInstallment
 bool recalculateRemainingInstallments(
     double principal, int installmentCount, double monthlyInterestRatePercent,
     bool includeInterestIva, QList<RecalculatedInstallment> *installments,
-    QString *error = nullptr);
+    QString *error = nullptr,
+    const QList<double> &principalReductions = {});
 
 } // namespace application
 

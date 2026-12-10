@@ -66,6 +66,7 @@ struct TestSale
     int targetPaymentId = 0;
     int firstFuturePaymentId = 0;
     int secondFuturePaymentId = 0;
+    int paidPaymentId = 0;
 
     void remove(QSqlDatabase &db)
     {
@@ -96,7 +97,8 @@ private:
     DatabaseConfig m_config;
     std::unique_ptr<ConnectionPool> m_pool;
 
-    bool createSale(bool acquired, TestSale *sale, QString *error)
+    bool createSale(bool acquired, TestSale *sale, QString *error,
+                    int matchingAdvanceCount = 0)
     {
         ConnectionPool::Handle handle(*m_pool);
         QSqlDatabase &db = handle.database();
@@ -196,23 +198,48 @@ private:
                 "(sale_folio, scheduled_date, expected_amount, capital_allocation, "
                 "interest_allocation, remaining_balance, status) "
                 "VALUES (:sale, :date, 5000, 5000, 0, 0, 'Pendiente') RETURNING id"),
-                {sale->saleId, futureDate2}, &sale->secondFuturePaymentId, error)) {
+                {sale->saleId, futureDate2}, &sale->secondFuturePaymentId, error)
+            || !exec(db, QStringLiteral(
+                "INSERT INTO sale_payments "
+                "(sale_folio, scheduled_date, expected_amount, paid_date, paid_amount, "
+                "capital_allocation, interest_allocation, interest_iva_allocation, "
+                "remaining_balance, status) "
+                "VALUES (:sale, :date, 258.7, :paid, 258.7, 250, 7.5, 1.2, 4750, "
+                "'Pagado') RETURNING id"),
+                {sale->saleId, futureDate1, today}, &sale->paidPaymentId, error)) {
             sale->remove(db);
             return false;
+        }
+
+        for (int index = 0; index < matchingAdvanceCount; ++index) {
+            if (!exec(db, QStringLiteral(
+                    "INSERT INTO sale_payments "
+                    "(sale_folio, scheduled_date, expected_amount, paid_date, paid_amount, "
+                    "capital_allocation, interest_allocation, remaining_balance, status) "
+                    "VALUES (:sale, :date, 1200, :paid, 1200, 1000, 200, 9000, "
+                    "'Adelantado')"),
+                    {sale->saleId, futureDate1, today}, nullptr, error)) {
+                sale->remove(db);
+                return false;
+            }
         }
         return true;
     }
 
-    double paymentBalance(int paymentId)
+    QList<double> paymentAmounts(int paymentId)
     {
         ConnectionPool::Handle handle(*m_pool);
         QSqlQuery query(handle.database());
         query.prepare(QStringLiteral(
-            "SELECT remaining_balance FROM sale_payments WHERE id = :id"));
+            "SELECT expected_amount, capital_allocation, interest_allocation, "
+            "interest_iva_allocation, remaining_balance "
+            "FROM sale_payments WHERE id = :id"));
         query.bindValue(QStringLiteral(":id"), paymentId);
         if (!query.exec() || !query.next())
-            return -1.0;
-        return query.value(0).toDouble();
+            return {};
+        return {query.value(0).toDouble(), query.value(1).toDouble(),
+                query.value(2).toDouble(), query.value(3).toDouble(),
+                query.value(4).toDouble()};
     }
 
 private slots:
@@ -231,14 +258,29 @@ private slots:
             QSKIP("PostgreSQL no está disponible.");
     }
 
-    void includesAdvanceForAcquisition()
+    void ignoresDifferentDateAdvanceForAcquisition()
     {
-        verifyLatePartialRecalculation(true);
+        verifyLatePartialRecalculation(true, 0);
     }
 
-    void includesAdvanceForConsignment()
+    void ignoresDifferentDateAdvanceForConsignment()
     {
-        verifyLatePartialRecalculation(false);
+        verifyLatePartialRecalculation(false, 0);
+    }
+
+    void appliesOneMatchingAdvanceForAcquisition()
+    {
+        verifyLatePartialRecalculation(true, 1);
+    }
+
+    void appliesMultipleMatchingAdvancesForAcquisition()
+    {
+        verifyLatePartialRecalculation(true, 5);
+    }
+
+    void appliesMultipleMatchingAdvancesForConsignment()
+    {
+        verifyLatePartialRecalculation(false, 5);
     }
 
     void cleanupTestCase()
@@ -247,13 +289,14 @@ private slots:
     }
 
 private:
-    void verifyLatePartialRecalculation(bool acquired)
+    void verifyLatePartialRecalculation(bool acquired, int matchingAdvanceCount)
     {
         TestSale sale;
         QString error;
         {
             ConnectionPool::Handle handle(*m_pool);
-            QVERIFY2(createSale(acquired, &sale, &error), qPrintable(error));
+            QVERIFY2(createSale(acquired, &sale, &error, matchingAdvanceCount),
+                     qPrintable(error));
         }
 
         application::CommercialPaymentDto payment;
@@ -274,21 +317,37 @@ private:
         const bool recorded = commercial.recordPayment(
             payment, domain::UserRole::Admin, &receiptSaleFolio,
             &installmentNumber, &error);
-        const double targetBalance = recorded ? paymentBalance(sale.targetPaymentId) : -1.0;
-        const double firstFutureBalance =
-            recorded ? paymentBalance(sale.firstFuturePaymentId) : -1.0;
-        const double secondFutureBalance =
-            recorded ? paymentBalance(sale.secondFuturePaymentId) : -1.0;
+        const QList<double> targetAmounts =
+            recorded ? paymentAmounts(sale.targetPaymentId) : QList<double>();
+        const QList<double> firstFutureAmounts =
+            recorded ? paymentAmounts(sale.firstFuturePaymentId) : QList<double>();
+        const QList<double> secondFutureAmounts =
+            recorded ? paymentAmounts(sale.secondFuturePaymentId) : QList<double>();
+        const QList<double> paidAmounts =
+            recorded ? paymentAmounts(sale.paidPaymentId) : QList<double>();
 
         ConnectionPool::Handle handle(*m_pool);
         sale.remove(handle.database());
 
         QVERIFY2(recorded, qPrintable(error));
         QCOMPARE(receiptSaleFolio, sale.saleId);
-        QCOMPARE(installmentNumber, 2);
-        QCOMPARE(targetBalance, 8030.0);
-        QCOMPARE(firstFutureBalance, 4015.0);
-        QCOMPARE(secondFutureBalance, 0.0);
+        QCOMPARE(installmentNumber, 3 + matchingAdvanceCount);
+        QCOMPARE(targetAmounts.at(4), 10030.0);
+
+        const double advanceCapital = matchingAdvanceCount * 1000.0;
+        const double adjustedPrincipal = 10030.0 - advanceCapital;
+        const double firstPrincipal = qRound(adjustedPrincipal / 2.0 * 100.0) / 100.0;
+        const double interest = qRound(adjustedPrincipal * 3.0) / 100.0;
+        const double iva = acquired ? qRound(interest * 16.0) / 100.0 : 0.0;
+        QCOMPARE(firstFutureAmounts.at(1), firstPrincipal);
+        QCOMPARE(firstFutureAmounts.at(2), interest);
+        QCOMPARE(firstFutureAmounts.at(3), acquired ? iva : 0.0);
+        QCOMPARE(firstFutureAmounts.at(0), firstPrincipal + interest + iva);
+        QCOMPARE(firstFutureAmounts.at(4), firstPrincipal);
+        QCOMPARE(secondFutureAmounts.at(1), firstPrincipal);
+        QCOMPARE(secondFutureAmounts.at(4), 0.0);
+
+        QCOMPARE(paidAmounts, QList<double>({258.7, 250.0, 7.5, 1.2, 4750.0}));
     }
 };
 
