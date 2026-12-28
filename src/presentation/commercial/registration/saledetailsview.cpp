@@ -74,6 +74,7 @@ SaleDetailsView::SaleDetailsView(QWidget *parent)
     ui->refinancingCard->setVisible(false);
     ui->paymentsCard->setVisible(false);
     ui->addExtraPaymentButton->setVisible(false);
+    ui->ivaInterestDebtSpin->setVisible(false);
 
     for (QDoubleSpinBox *spin : {ui->subtotalSpin, ui->ivaSpin, ui->totalSpin, ui->maintenanceSpin,
                                  ui->salePriceSpin, ui->depositSpin, ui->financingSpin,
@@ -253,6 +254,8 @@ SaleDetailsView::SaleDetailsView(QWidget *parent)
         completer->setCaseSensitivity(Qt::CaseInsensitive);
         completer->setFilterMode(Qt::MatchContains);
         completer->setCompletionMode(QCompleter::PopupCompletion);
+        completer->popup()->setProperty("class", QStringLiteral("autocomplete-popup"));
+        completer->popup()->setVerticalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
         edit->setCompleter(completer);
         completers << completer;
         connect(edit, &QLineEdit::textEdited, this, [this, guarantor](const QString &text) {
@@ -535,6 +538,7 @@ void SaleDetailsView::rebuildPaymentProjection()
         installment.expectedAmount = payment;
         installment.capitalAllocation = capital;
         installment.interestAllocation = interest;
+        installment.interestIvaAllocation = interestIva;
         installment.remainingBalance = balance;
         installment.isExtraordinary = event.extraordinary;
         m_projectionInstallments << installment;
@@ -1023,12 +1027,21 @@ void SaleDetailsView::beginRefinancingMode()
     const application::RefinancingBalanceDto balance =
         application::calculateRefinancingBalance(financing, QDate::currentDate());
 
+    bool isFiscal = financing.installments.first().interestIvaAllocation > 0.0;
+
     ui->costCard->setVisible(false);
     ui->financingCard->setVisible(true);
     ui->refinancingCard->setVisible(true);
     ui->paymentsCard->setVisible(true);
     ui->paymentsMadeSpin->setValue(balance.paymentsMade);
-    ui->debtSpin->setValue(balance.totalDebt);
+    ui->debtSpin->setValue(balance.principalOutstanding);
+    ui->interestDebtSpin->setValue(balance.unpaidOrdinaryInterest);
+    if (isFiscal) {
+        ui->interestDebtLabel->setText("Adeudo intereses + iva:");
+        ui->ivaInterestDebtSpin->setVisible(true);
+        ui->ivaInterestDebtSpin->setValue(balance.unpaidInterestIva);
+    }
+    ui->lateInterestDebtSpin->setValue(balance.lateInterest);
     ui->refinancingAmountSpin->setReadOnly(false);
     ui->refinancingAmountSpin->setValue(balance.totalDebt);
     ui->refinancingAmountSpin->setMaximum(9999999999.99);

@@ -7,9 +7,10 @@ namespace application {
 
 struct RefinancingBalanceDto
 {
-    double paymentsMade = 0.0;
     double principalOutstanding = 0.0;
+    double paymentsMade = 0.0;
     double unpaidOrdinaryInterest = 0.0;
+    double unpaidInterestIva = 0.0;
     double lateInterest = 0.0;
     double totalDebt = 0.0;
 };

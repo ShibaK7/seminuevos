@@ -105,7 +105,7 @@ int insertCounterparty(QSqlDatabase &db, const application::SaleBuyerDto &person
 }
 
 bool updateCounterparty(QSqlDatabase &db, int id, const application::SaleBuyerDto &person,
-                       QString *error)
+                        QString *error)
 {
     QSqlQuery query(db);
     query.prepare(QStringLiteral(
@@ -283,6 +283,7 @@ application::SaleRegistrationResultDto SqlSaleRepository::registerSale(
             int buyerId = -1;
             int guarantorId = -1;
             int saleFolio = -1;
+            int financingId = -1;
 
             {
                 QSqlQuery updateVehicle(db);
@@ -319,15 +320,15 @@ application::SaleRegistrationResultDto SqlSaleRepository::registerSale(
                 query.bindValue(QStringLiteral(":buyer_id"), buyerId);
                 query.bindValue(QStringLiteral(":payment_type"), domain::toDbString(sale.paymentType));
                 const QString paymentMethod = sale.paymentType == domain::PaymentType::Credito
-                    ? QStringLiteral("Financiamiento")
-                    : (sale.paymentMethod ? domain::toDbString(*sale.paymentMethod) : QString());
+                                                  ? QStringLiteral("Financiamiento")
+                                                  : (sale.paymentMethod ? domain::toDbString(*sale.paymentMethod) : QString());
                 query.bindValue(QStringLiteral(":payment_method"), nullIfEmpty(paymentMethod));
                 query.bindValue(QStringLiteral(":subtotal"), sale.subtotal);
                 query.bindValue(QStringLiteral(":iva"), sale.iva);
                 query.bindValue(QStringLiteral(":total_amount"), sale.totalAmount);
                 query.bindValue(QStringLiteral(":observations"), nullIfEmpty(sale.observations));
                 query.bindValue(QStringLiteral(":status"), sale.paymentType == domain::PaymentType::Contado
-                    ? QStringLiteral("Pago Completo") : QStringLiteral("Por Cobrar"));
+                                                               ? QStringLiteral("Pago Completo") : QStringLiteral("Por Cobrar"));
                 query.bindValue(QStringLiteral(":sale_date"), sale.saleDate);
 
                 if (!query.exec() || !query.next())
@@ -343,7 +344,8 @@ application::SaleRegistrationResultDto SqlSaleRepository::registerSale(
                     "amount_to_finance, interest_rate, months_term, monthly_payment, "
                     "final_calculated_price, aval_id, status) VALUES (:sale_folio, :down_payment, "
                     ":down_payment_method, :amount_to_finance, :interest_rate, :months_term, "
-                    ":monthly_payment, :final_calculated_price, :aval_id, :status)"));
+                    ":monthly_payment, :final_calculated_price, :aval_id, :status) "
+                    "RETURNING financing_id"));
                 const auto &financingData = *sale.financing;
                 financing.bindValue(QStringLiteral(":sale_folio"), saleFolio);
                 financing.bindValue(QStringLiteral(":down_payment"), financingData.downPayment);
@@ -357,28 +359,38 @@ application::SaleRegistrationResultDto SqlSaleRepository::registerSale(
                 financing.bindValue(QStringLiteral(":monthly_payment"), financingData.monthlyPayment);
                 financing.bindValue(QStringLiteral(":final_calculated_price"), financingData.finalPrice);
                 financing.bindValue(QStringLiteral(":aval_id"), guarantorId > 0
-                    ? QVariant(guarantorId) : QVariant(QMetaType(QMetaType::Int)));
+                                                                    ? QVariant(guarantorId) : QVariant(QMetaType(QMetaType::Int)));
                 financing.bindValue(QStringLiteral(":status"), QStringLiteral("Al Corriente"));
-                if (!financing.exec())
+                if (!financing.exec()) {
                     failure = financing.lastError().text();
+                } else if (!financing.next()) {
+                    failure = QStringLiteral("No se pudo recuperar el ID del financiamiento.");
+                } else {
+                    bool validId = false;
+                    financingId = financing.value(0).toInt(&validId);
+                    if (!validId || financingId <= 0)
+                        failure = QStringLiteral("El ID del financiamiento recuperado no es válido.");
+                }
+                financing.finish();
 
                 for (const application::SaleInstallmentDto &installment : financingData.installments) {
                     if (!failure.isEmpty())
                         break;
                     QSqlQuery payment(db);
                     payment.prepare(QStringLiteral(
-                        "INSERT INTO sale_payments (sale_folio, installment_number, scheduled_date, "
-                        "expected_amount, capital_allocation, interest_allocation, remaining_balance, "
-                        "is_extraordinary) "
-                        "VALUES (:sale_folio, :installment_number, :scheduled_date, :expected_amount, "
-                        ":capital_allocation, :interest_allocation, :remaining_balance, "
+                        "INSERT INTO sale_payments (financing_id, installment_number, scheduled_date, "
+                        "expected_amount, capital_allocation, interest_allocation, interest_iva_allocation, "
+                        "remaining_balance, is_extraordinary) "
+                        "VALUES (:financing_id, :installment_number, :scheduled_date, :expected_amount, "
+                        ":capital_allocation, :interest_allocation, :interest_iva_allocation, :remaining_balance, "
                         ":is_extraordinary)"));
-                    payment.bindValue(QStringLiteral(":sale_folio"), saleFolio);
+                    payment.bindValue(QStringLiteral(":financing_id"), financingId);
                     payment.bindValue(QStringLiteral(":installment_number"), QVariant(QMetaType(QMetaType::Int)));
                     payment.bindValue(QStringLiteral(":scheduled_date"), installment.dueDate);
                     payment.bindValue(QStringLiteral(":expected_amount"), installment.expectedAmount);
                     payment.bindValue(QStringLiteral(":capital_allocation"), installment.capitalAllocation);
                     payment.bindValue(QStringLiteral(":interest_allocation"), installment.interestAllocation);
+                    payment.bindValue(QStringLiteral(":interest_iva_allocation"), installment.interestIvaAllocation);
                     payment.bindValue(QStringLiteral(":remaining_balance"), installment.remainingBalance);
                     payment.bindValue(QStringLiteral(":is_extraordinary"), installment.isExtraordinary);
                     if (!payment.exec())

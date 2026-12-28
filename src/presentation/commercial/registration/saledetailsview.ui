@@ -1062,14 +1062,14 @@
             </widget>
            </item>
            <item row="2" column="2">
-            <widget class="QLabel" name="label_2">
+            <widget class="QLabel" name="debtLabel">
              <property name="text">
-              <string>Adeudo: </string>
+              <string>Adeudo a capital: </string>
              </property>
             </widget>
            </item>
            <item row="2" column="0">
-            <widget class="QLabel" name="label">
+            <widget class="QLabel" name="paymentsMadeLabel">
              <property name="text">
               <string>Pagos realizados: </string>
              </property>
@@ -1101,6 +1101,9 @@
              <property name="buttonSymbols">
               <enum>QAbstractSpinBox::ButtonSymbols::NoButtons</enum>
              </property>
+             <property name="showGroupSeparator" stdset="0">
+              <bool>true</bool>
+             </property>
              <property name="prefix">
               <string>$ </string>
              </property>
@@ -1114,6 +1117,9 @@
              <property name="buttonSymbols">
               <enum>QAbstractSpinBox::ButtonSymbols::NoButtons</enum>
              </property>
+             <property name="showGroupSeparator" stdset="0">
+              <bool>true</bool>
+             </property>
              <property name="prefix">
               <string>$ </string>
              </property>
@@ -1126,6 +1132,9 @@
             <widget class="QDoubleSpinBox" name="refinancingAmountSpin">
              <property name="buttonSymbols">
               <enum>QAbstractSpinBox::ButtonSymbols::NoButtons</enum>
+             </property>
+             <property name="showGroupSeparator" stdset="0">
+              <bool>true</bool>
              </property>
              <property name="prefix">
               <string>$ </string>
@@ -1150,6 +1159,9 @@
              <property name="buttonSymbols">
               <enum>QAbstractSpinBox::ButtonSymbols::NoButtons</enum>
              </property>
+             <property name="showGroupSeparator" stdset="0">
+              <bool>true</bool>
+             </property>
              <property name="prefix">
               <string>$ </string>
              </property>
@@ -1160,6 +1172,75 @@
            </item>
            <item row="4" column="3">
             <widget class="QSpinBox" name="refinancingMonthsSpin"/>
+           </item>
+           <item row="3" column="0">
+            <widget class="QLabel" name="interestDebtLabel">
+             <property name="text">
+              <string>Adeudo intereses:</string>
+             </property>
+            </widget>
+           </item>
+           <item row="3" column="2">
+            <widget class="QLabel" name="label">
+             <property name="text">
+              <string>Adeudo por mora:</string>
+             </property>
+            </widget>
+           </item>
+           <item row="3" column="3">
+            <widget class="QDoubleSpinBox" name="lateInterestDebtSpin">
+             <property name="buttonSymbols">
+              <enum>QAbstractSpinBox::ButtonSymbols::NoButtons</enum>
+             </property>
+             <property name="showGroupSeparator" stdset="0">
+              <bool>true</bool>
+             </property>
+             <property name="prefix">
+              <string>$ </string>
+             </property>
+             <property name="maximum">
+              <double>9999999.990000000223517</double>
+             </property>
+            </widget>
+           </item>
+           <item row="3" column="1">
+            <layout class="QHBoxLayout" name="horizontalLayout_5">
+             <property name="spacing">
+              <number>5</number>
+             </property>
+             <item>
+              <widget class="QDoubleSpinBox" name="interestDebtSpin">
+               <property name="buttonSymbols">
+                <enum>QAbstractSpinBox::ButtonSymbols::NoButtons</enum>
+               </property>
+               <property name="showGroupSeparator" stdset="0">
+                <bool>true</bool>
+               </property>
+               <property name="prefix">
+                <string>$ </string>
+               </property>
+               <property name="maximum">
+                <double>999999999.990000009536743</double>
+               </property>
+              </widget>
+             </item>
+             <item>
+              <widget class="QDoubleSpinBox" name="ivaInterestDebtSpin">
+               <property name="buttonSymbols">
+                <enum>QAbstractSpinBox::ButtonSymbols::NoButtons</enum>
+               </property>
+               <property name="showGroupSeparator" stdset="0">
+                <bool>true</bool>
+               </property>
+               <property name="prefix">
+                <string>$ </string>
+               </property>
+               <property name="maximum">
+                <double>99999999.989999994635582</double>
+               </property>
+              </widget>
+             </item>
+            </layout>
            </item>
           </layout>
          </widget>

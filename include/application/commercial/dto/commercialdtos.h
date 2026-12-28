@@ -89,6 +89,8 @@ struct CommercialSaleDetailsDto
     double paidAmount = 0.0;
     double capitalPaid = 0.0;
     double interestPaid = 0.0;
+    double interestIvaPaid = 0.0;
+    double additionalInterestPaid = 0.0;
     double originalDueAmount = 0.0;
     double balanceDue = 0.0;
     QString buyerAddress;

@@ -251,7 +251,9 @@ CREATE TABLE sales (
 
 -- Credit Financing Details (1:1 Extension of sales)
 CREATE TABLE sale_financing (
-    sale_folio INTEGER PRIMARY KEY REFERENCES sales(folio) ON DELETE CASCADE,
+    financing_id SERIAL PRIMARY KEY,
+    sale_folio INTEGER NOT NULL REFERENCES sales(folio) ON DELETE CASCADE,
+    parent_financing_id INTEGER,
     down_payment NUMERIC(12, 2) NOT NULL,
     -- Cómo se pagó el enganche: en efectivo entra a Caja Chica y por
     -- transferencia a Banco. NULL en ventas anteriores a las cuentas.
@@ -262,13 +264,18 @@ CREATE TABLE sale_financing (
     monthly_payment NUMERIC(12, 2) NOT NULL,
     final_calculated_price NUMERIC(12, 2) NOT NULL,
     aval_id INTEGER REFERENCES counterparties(id), 
-    status VARCHAR(20) DEFAULT 'Al Corriente' CHECK (status IN ('Al Corriente', 'Atrasado', 'Liquidado'))
+    status VARCHAR(20) DEFAULT 'Al Corriente' CHECK (status IN ('Al Corriente', 'Atrasado', 'Refinanciado', 'Liquidado', 'Cancelado')),
+    is_current BOOLEAN NOT NULL DEFAULT TRUE,
+    created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    CONSTRAINT no_self_refinancing CHECK (parent_financing_id IS NULL OR parent_financing_id <> financing_id),
+    CONSTRAINT unique_financing_sale UNIQUE (financing_id, sale_folio),
+    CONSTRAINT fk_parent_financing FOREIGN KEY (parent_financing_id, sale_folio) REFERENCES sale_financing(financing_id, sale_folio)
 );
 
 -- Amortization Schedule & Payment Collection Logs
 CREATE TABLE sale_payments (
     id SERIAL PRIMARY KEY,
-    sale_folio INTEGER NOT NULL REFERENCES sale_financing(sale_folio) ON DELETE CASCADE,
+    financing_id INTEGER NOT NULL REFERENCES sale_financing(financing_id) ON DELETE CASCADE,
     installment_number INTEGER,
     scheduled_date DATE NOT NULL,                          
     expected_amount NUMERIC(12, 2) NOT NULL,
@@ -285,11 +292,14 @@ CREATE TABLE sale_payments (
     is_partial BOOLEAN DEFAULT FALSE,
     is_extraordinary BOOLEAN NOT NULL DEFAULT FALSE,
     is_waived BOOLEAN DEFAULT FALSE,
-    payment_method VARCHAR(30),
+    payment_method VARCHAR(30) CHECK (payment_method IN ('Efectivo', 'Transferencia')),
     reference_number VARCHAR(100), 
     notes TEXT,
-    CONSTRAINT unique_installment_per_sale UNIQUE (sale_folio, installment_number)
+    CONSTRAINT positive_installment_number CHECK (installment_number IS NULL OR installment_number > 0)
 );
+
+CREATE UNIQUE INDEX unique_current_financing_per_sale ON sale_financing(sale_folio) WHERE is_current = TRUE;
+CREATE UNIQUE INDEX unique_installment_per_financing ON sale_payments(financing_id, installment_number) WHERE installment_number IS NOT NULL;
 
 -- ===========================================================================
 -- 5. OPERATIONAL EXPENSES & SYSTEM CONFIGURATION

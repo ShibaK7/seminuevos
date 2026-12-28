@@ -39,6 +39,10 @@ bool isRecordedPayment(const application::CommercialPaymentDto &payment)
     return payment.paidDate.isValid() && payment.paidAmount != 0.0;
 }
 
+bool isRefinancingPayment(const application::CommercialPaymentDto &payment) {
+    return payment.status == "Refinanciado";
+}
+
 bool hasAppliedCharge(const application::CommercialPaymentDto &payment)
 {
     return payment.paidAmount != 0.0;
@@ -292,6 +296,8 @@ void SaleDetails::showSaleDetails(const application::CommercialSaleDetailsDto &d
     ui->paidValue->setText(money(details.paidAmount));
     ui->capitalPaidValue->setText(money(details.capitalPaid));
     ui->interestPaidValue->setText(money(details.interestPaid));
+    ui->ivaInterestPaidValue->setText(money(details.interestIvaPaid));
+    ui->extraInterestPaidValue->setText(money(details.additionalInterestPaid));
     ui->originalDueValue->setText(money(details.originalDueAmount));
     ui->balanceDueValue->setText(money(details.balanceDue));
     const auto realizedPaymentCount = std::count_if(
@@ -303,7 +309,7 @@ void SaleDetails::showSaleDetails(const application::CommercialSaleDetailsDto &d
             .arg(remainingPaymentCount));
 
     QList<application::CommercialPaymentDto> sortedPayments = details.payments;
-    std::stable_sort(sortedPayments.begin(), sortedPayments.end(), scheduledBefore);
+    //std::stable_sort(sortedPayments.begin(), sortedPayments.end(), scheduledBefore);
     ui->updateFinancingButton->setVisible(
         m_role == domain::UserRole::Admin && details.expectedInstallments > 0
         && details.balanceDue > 0.0);
@@ -318,6 +324,7 @@ void SaleDetails::showSaleDetails(const application::CommercialSaleDetailsDto &d
         const auto setText = [this, row](int column, const QString &text) {
             ui->paymentsTable->setItem(row, column, new QTableWidgetItem(text));
         };
+        const bool isRefinancing = isRefinancingPayment(payment);
         const bool paymentAlreadyDated = payment.paidDate.isValid();
         const bool latePartialPayment =
             payment.isPartial && payment.scheduledDate.isValid()
@@ -365,6 +372,20 @@ void SaleDetails::showSaleDetails(const application::CommercialSaleDetailsDto &d
             row, visibleColumn(ColNotes, showInterestVat), notes);
         hasRecalculatedAfterLatePayment =
             hasRecalculatedAfterLatePayment || latePartialPayment;
+
+        if (isRefinancing) {
+            for (int column = 0; column < ui->paymentsTable->columnCount(); ++column) {
+                auto *item = ui->paymentsTable->item(row, column);
+                if (!item)
+                    continue;
+                item->setBackground(QColor("#FDECEC"));
+                //item->setForeground(QColor("#B91C1C"));
+                item->setFlags(item->flags()
+                               & ~Qt::ItemIsEnabled
+                               & ~Qt::ItemIsSelectable
+                               & ~Qt::ItemIsEditable);
+            }
+        }
     }
     ui->paymentsTable->resizeRowsToContents();
     applyPaymentFilter();
@@ -555,6 +576,7 @@ void SaleDetails::onPaymentRowDoubleClicked(int row)
                                  QStringLiteral("Este pago ya fue registrado"));
         return;
     }
+
     const application::CommercialPaymentDto *next = nextNormalPayment(m_saleDetails);
     if (!next || next->folio != payment->folio) {
         QMessageBox::information(

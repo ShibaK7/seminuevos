@@ -57,9 +57,11 @@ struct SaleInstallmentDto
     double expectedAmount = 0.0;
     double capitalAllocation = 0.0;
     double interestAllocation = 0.0;
+    double interestIvaAllocation = 0.0;
     double remainingBalance = 0.0;
     double paidAmount = 0.0;
     double lateFee = 0.0;
+    bool isWaived = false;
     QDate paidDate;
     QString status;
     bool isExtraordinary = false;

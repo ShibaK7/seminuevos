@@ -37,6 +37,8 @@ enum DetailsColumn {
     DetailsPaidAmount,
     DetailsCapitalPaid,
     DetailsInterestPaid,
+    DetailsInterestIvaPaid,
+    DetailsAdditionalInterestPaid,
     DetailsBalanceDue,
     DetailsPaidInstallments,
     DetailsExpectedInstallments,
@@ -138,7 +140,7 @@ SELECT s.folio,
                THEN s.total_amount
            ELSE COALESCE(fin.down_payment, 0) + COALESCE(payments.paid_amount, 0)
        END AS paid_amount,
-       s.total_amount - CASE
+       COALESCE(fin.final_calculated_price, s.total_amount) - CASE
            WHEN s.payment_type = 'Contado' AND s.status = 'Pago Completo'
                THEN s.total_amount
            ELSE COALESCE(fin.down_payment, 0) + COALESCE(payments.paid_amount, 0)
@@ -146,11 +148,11 @@ SELECT s.folio,
   FROM sales s
   JOIN vehicles v ON v.folio = s.vehicle_folio
   JOIN counterparties buyer ON buyer.id = s.buyer_id
-  LEFT JOIN sale_financing fin ON fin.sale_folio = s.folio
+  LEFT JOIN sale_financing fin ON fin.sale_folio = s.folio AND fin.is_current
   LEFT JOIN LATERAL (
       SELECT SUM(payment.paid_amount) AS paid_amount
         FROM sale_payments payment
-       WHERE payment.sale_folio = s.folio
+       WHERE payment.financing_id = fin.financing_id
   ) payments ON TRUE
 )SQL";
 
@@ -162,9 +164,11 @@ SELECT s.folio,
        COALESCE(fin.final_calculated_price, s.total_amount) AS total_amount,
        COALESCE(fin.down_payment, 0) AS down_payment,
        COALESCE(fin.amount_to_finance, 0) AS amount_to_finance,
-    COALESCE(payments.paid_amount, 0) AS paid_amount,
+       COALESCE(payments.paid_amount, 0) AS paid_amount,
        COALESCE(payments.capital_paid, 0) AS capital_paid,
        COALESCE(payments.interest_paid, 0) AS interest_paid,
+       COALESCE(payments.interest_iva_paid, 0) AS interest_iva_paid,
+       COALESCE(payments.additional_interest_paid, 0) AS additional_interest_paid,
        COALESCE(fin.final_calculated_price, s.total_amount)
            - COALESCE(fin.down_payment, 0)
            - COALESCE(payments.paid_amount, 0) AS balance_due,
@@ -191,24 +195,37 @@ SELECT s.folio,
   JOIN vehicles v ON v.folio = s.vehicle_folio
   LEFT JOIN brands_cat brand ON brand.id = v.brand_id
   JOIN counterparties buyer ON buyer.id = s.buyer_id
-  LEFT JOIN sale_financing fin ON fin.sale_folio = s.folio
+  LEFT JOIN sale_financing fin ON fin.sale_folio = s.folio AND fin.is_current
   LEFT JOIN counterparties guarantor ON guarantor.id = fin.aval_id
   LEFT JOIN LATERAL (
-      SELECT SUM(payment.paid_amount) FILTER (
-                 WHERE payment.paid_amount <> 0 AND payment.paid_date IS NOT NULL
-             ) AS paid_amount,
-             SUM(payment.capital_allocation) FILTER (
-                 WHERE payment.paid_amount <> 0 AND payment.paid_date IS NOT NULL
-             ) AS capital_paid,
-             SUM(payment.interest_allocation) FILTER (
-                 WHERE payment.paid_amount <> 0 AND payment.paid_date IS NOT NULL
-             ) AS interest_paid,
-             COUNT(*) FILTER (
-                 WHERE payment.paid_amount <> 0 AND payment.paid_date IS NOT NULL
-             ) AS paid_installments
+    SELECT SUM(payment.paid_amount) FILTER (
+               WHERE payment.paid_amount <> 0
+                 AND payment.paid_date IS NOT NULL
+           ) AS paid_amount,
+           SUM(payment.capital_allocation) FILTER (
+               WHERE payment.paid_amount <> 0
+                 AND payment.paid_date IS NOT NULL
+           ) AS capital_paid,
+           SUM(payment.interest_allocation) FILTER (
+               WHERE payment.paid_amount <> 0
+                 AND payment.paid_date IS NOT NULL
+           ) AS interest_paid,
+           SUM(payment.interest_iva_allocation) FILTER (
+               WHERE payment.paid_amount <> 0
+                 AND payment.paid_date IS NOT NULL
+           ) AS interest_iva_paid,
+           SUM(payment.late_fee) FILTER (
+               WHERE payment.paid_amount <> 0
+                 AND payment.paid_date IS NOT NULL
+                 AND payment.is_waived IS NOT TRUE
+           ) AS additional_interest_paid,
+           COUNT(*) FILTER (
+               WHERE payment.paid_amount <> 0
+                 AND payment.paid_date IS NOT NULL
+           ) AS paid_installments
         FROM sale_payments payment
-       WHERE payment.sale_folio = s.folio
-  ) payments ON TRUE
+            WHERE payment.financing_id = fin.financing_id
+    ) payments ON TRUE
  WHERE s.folio = :folio
 )SQL";
 
@@ -226,26 +243,29 @@ SELECT id,
        is_partial,
        is_waived,
        notes,
-       sale_folio,
+       fin.sale_folio,
        late_fee,
-       status,
+       sale_payments.status,
        reference_number,
        interest_iva_allocation,
        is_extraordinary
   FROM sale_payments
- WHERE sale_folio = :folio
- ORDER BY installment_number, id
+  JOIN sale_financing fin USING (financing_id)
+  WHERE fin.sale_folio = :folio
+  ORDER BY 
+    CASE WHEN sale_payments.status = 'Refinanciado' THEN 1 ELSE 0 END, id, scheduled_date;
 )SQL";
 
 constexpr auto kNextUnpaidPaymentSelect = R"SQL(
-SELECT id, sale_folio, installment_number, scheduled_date, expected_amount,
+SELECT id, fin.sale_folio, installment_number, scheduled_date, expected_amount,
        capital_allocation, interest_allocation, remaining_balance,
        EXISTS (SELECT 1
                  FROM sales s
                  JOIN vehicle_acquisitions acq ON acq.vehicle_folio = s.vehicle_folio
-                WHERE s.folio = sale_payments.sale_folio) AS vehicle_acquired
+                WHERE s.folio = fin.sale_folio) AS vehicle_acquired
   FROM sale_payments
- WHERE sale_folio = :sale_folio
+ JOIN sale_financing fin USING (financing_id)
+ WHERE fin.sale_folio = :sale_folio AND fin.is_current
    AND paid_date IS NULL
    AND paid_amount = 0
  ORDER BY installment_number, id
@@ -277,7 +297,7 @@ SELECT s.folio, s.sale_date, s.payment_type, s.payment_method,
   LEFT JOIN brands_cat brand ON brand.id = v.brand_id
   LEFT JOIN vehicle_acquisitions acq ON acq.vehicle_folio = v.folio
   LEFT JOIN vehicle_consignments csg ON csg.vehicle_folio = v.folio
-  LEFT JOIN sale_financing fin ON fin.sale_folio = s.folio
+  LEFT JOIN sale_financing fin ON fin.sale_folio = s.folio AND fin.is_current
   LEFT JOIN counterparties guarantor ON guarantor.id = fin.aval_id
  WHERE s.folio = :folio
 )SQL";
@@ -298,7 +318,7 @@ bool nextReceiptInstallmentNumber(QSqlDatabase &db, int saleFolio,
     *number = 0;
     QSqlQuery sale(db);
     if (!sale.prepare(QStringLiteral(
-            "SELECT folio FROM sales WHERE folio = :sale_folio FOR UPDATE"))) {
+            "SELECT s.folio FROM sales s JOIN sale_financing fin ON fin.sale_folio = s.folio AND fin.is_current WHERE s.folio = :sale_folio FOR UPDATE OF s, fin"))) {
         *failure = sale.lastError().text();
         return false;
     }
@@ -317,7 +337,7 @@ bool nextReceiptInstallmentNumber(QSqlDatabase &db, int saleFolio,
     QSqlQuery clearPendingNumbers(db);
     if (!clearPendingNumbers.prepare(QStringLiteral(
             "UPDATE sale_payments SET installment_number = NULL "
-            "WHERE sale_folio = :sale_folio "
+            "WHERE financing_id = (SELECT financing_id FROM sale_financing WHERE sale_folio = :sale_folio AND is_current) "
             "AND (paid_date IS NULL OR paid_amount = 0)"))) {
         *failure = clearPendingNumbers.lastError().text();
         return false;
@@ -334,7 +354,7 @@ bool nextReceiptInstallmentNumber(QSqlDatabase &db, int saleFolio,
             "SELECT COUNT(*), COUNT(installment_number), "
             "COALESCE(MIN(installment_number), 0), "
             "COALESCE(MAX(installment_number), 0) "
-            "FROM sale_payments WHERE sale_folio = :sale_folio "
+            "FROM sale_payments WHERE financing_id = (SELECT financing_id FROM sale_financing WHERE sale_folio = :sale_folio AND is_current) "
             "AND paid_date IS NOT NULL AND paid_amount <> 0"))) {
         *failure = existingNumbers.lastError().text();
         return false;
@@ -360,7 +380,7 @@ bool nextReceiptInstallmentNumber(QSqlDatabase &db, int saleFolio,
         QSqlQuery clearRecordedNumbers(db);
         if (!clearRecordedNumbers.prepare(QStringLiteral(
                 "UPDATE sale_payments SET installment_number = NULL "
-                "WHERE sale_folio = :sale_folio "
+                "WHERE financing_id = (SELECT financing_id FROM sale_financing WHERE sale_folio = :sale_folio AND is_current) "
                 "AND paid_date IS NOT NULL AND paid_amount <> 0"))) {
             *failure = clearRecordedNumbers.lastError().text();
             return false;
@@ -377,7 +397,7 @@ bool nextReceiptInstallmentNumber(QSqlDatabase &db, int saleFolio,
                 "WITH numbered_payments AS ("
                 "    SELECT id, ROW_NUMBER() OVER (ORDER BY paid_date, id) AS number "
                 "    FROM sale_payments "
-                "    WHERE sale_folio = :sale_folio "
+                "    WHERE financing_id = (SELECT financing_id FROM sale_financing WHERE sale_folio = :sale_folio AND is_current) "
                 "      AND paid_date IS NOT NULL AND paid_amount <> 0"
                 ") "
                 "UPDATE sale_payments AS payment "
@@ -435,7 +455,7 @@ bool recordLatePartialPayment(QSqlDatabase &db,
     if (!currentPayment.prepare(QStringLiteral(
             "SELECT scheduled_date, expected_amount, capital_allocation, "
             "interest_allocation, remaining_balance FROM sale_payments "
-            "WHERE id = :id AND sale_folio = :sale_folio "
+            "WHERE id = :id AND financing_id = (SELECT financing_id FROM sale_financing WHERE sale_folio = :sale_folio AND is_current) "
             "AND paid_date IS NULL AND paid_amount = 0 FOR UPDATE"))) {
         return fail(currentPayment.lastError().text());
     }
@@ -465,7 +485,7 @@ bool recordLatePartialPayment(QSqlDatabase &db,
             "SELECT fin.interest_rate, EXISTS (SELECT 1 FROM sales s "
             "JOIN vehicle_acquisitions acq ON acq.vehicle_folio = s.vehicle_folio "
             "WHERE s.folio = fin.sale_folio) FROM sale_financing fin "
-            "WHERE fin.sale_folio = :sale_folio"))) {
+            "WHERE fin.sale_folio = :sale_folio AND fin.is_current"))) {
         return fail(financing.lastError().text());
     }
     financing.bindValue(QStringLiteral(":sale_folio"), payment.saleFolio);
@@ -495,7 +515,7 @@ bool recordLatePartialPayment(QSqlDatabase &db,
     if (!outstandingAdvances.prepare(QStringLiteral(
             "SELECT id, capital_allocation "
             "FROM sale_payments "
-            "WHERE sale_folio = :sale_folio "
+            "WHERE financing_id = (SELECT financing_id FROM sale_financing WHERE sale_folio = :sale_folio AND is_current) "
             "AND (UPPER(BTRIM(status)) = 'ADELANTADO' "
             "OR notes = 'Pago a Capital Extraordinario') "
             "ORDER BY id FOR UPDATE"))) {
@@ -525,7 +545,7 @@ bool recordLatePartialPayment(QSqlDatabase &db,
     QSqlQuery futurePayments(db);
     if (!futurePayments.prepare(QStringLiteral(
             "SELECT id, expected_amount FROM sale_payments "
-            "WHERE sale_folio = :sale_folio AND id <> :id AND paid_date IS NULL "
+            "WHERE financing_id = (SELECT financing_id FROM sale_financing WHERE sale_folio = :sale_folio AND is_current) AND id <> :id AND paid_date IS NULL "
             "AND paid_amount = 0 AND (scheduled_date > :scheduled_date "
             "OR (scheduled_date = :scheduled_date AND id > :id)) "
             "ORDER BY scheduled_date, id FOR UPDATE"))) {
@@ -558,8 +578,8 @@ bool recordLatePartialPayment(QSqlDatabase &db,
     for (const application::RecalculatedInstallment &installment : recalculated)
         newFutureExpectedCents += qRound64(installment.expectedAmount * 100.0);
     const double finalPriceDelta = recalculated.isEmpty()
-        ? 0.0
-        : static_cast<double>(newFutureExpectedCents - oldFutureExpectedCents) / 100.0;
+                                       ? 0.0
+                                       : static_cast<double>(newFutureExpectedCents - oldFutureExpectedCents) / 100.0;
 
     QSqlQuery update(db);
     if (!update.prepare(QStringLiteral(
@@ -575,7 +595,7 @@ bool recordLatePartialPayment(QSqlDatabase &db,
             "THEN :is_waived ELSE is_waived END, "
             "reference_number = :reference_number, notes = :notes, "
             "installment_number = :installment_number "
-            "WHERE id = :id AND sale_folio = :sale_folio "
+            "WHERE id = :id AND financing_id = (SELECT financing_id FROM sale_financing WHERE sale_folio = :sale_folio AND is_current) "
             "AND paid_date IS NULL AND paid_amount = 0"))) {
         return fail(update.lastError().text());
     }
@@ -611,7 +631,7 @@ bool recordLatePartialPayment(QSqlDatabase &db,
                 "interest_allocation = :interest_allocation, "
                 "interest_iva_allocation = :interest_iva_allocation, "
                 "remaining_balance = :remaining_balance "
-                "WHERE id = :id AND sale_folio = :sale_folio "
+                "WHERE id = :id AND financing_id = (SELECT financing_id FROM sale_financing WHERE sale_folio = :sale_folio AND is_current) "
                 "AND paid_date IS NULL AND paid_amount = 0"))) {
             return fail(future.lastError().text());
         }
@@ -646,7 +666,7 @@ bool recordLatePartialPayment(QSqlDatabase &db,
     if (!updateFinancing.prepare(QStringLiteral(
             "UPDATE sale_financing fin "
             "SET final_calculated_price = fin.final_calculated_price + :delta "
-            "WHERE fin.sale_folio = :sale_folio"))) {
+            "WHERE fin.sale_folio = :sale_folio AND fin.is_current"))) {
         return fail(updateFinancing.lastError().text());
     }
     updateFinancing.bindValue(QStringLiteral(":delta"), finalPriceDelta);
@@ -714,7 +734,7 @@ QList<application::CommercialSaleDto> SqlCommercial::search(
                     query.bindValue(QStringLiteral(":payment_type"), filter.paymentType);
                 if (!filter.searchText.trimmed().isEmpty()) {
                     const QString pattern = QLatin1Char('%') + filter.searchText.trimmed()
-                                            + QLatin1Char('%');
+                    + QLatin1Char('%');
                     query.bindValue(QStringLiteral(":search_buyer"), pattern);
                     if (!filter.collectionsMode) {
                         query.bindValue(QStringLiteral(":search_folio"), pattern);
@@ -784,6 +804,8 @@ application::CommercialSaleDetailsDto SqlCommercial::saleDetails(int folio, QStr
                     sale.paidAmount = detailsQuery.value(DetailsPaidAmount).toDouble();
                     sale.capitalPaid = detailsQuery.value(DetailsCapitalPaid).toDouble();
                     sale.interestPaid = detailsQuery.value(DetailsInterestPaid).toDouble();
+                    sale.interestIvaPaid = detailsQuery.value(DetailsInterestIvaPaid).toDouble();
+                    sale.additionalInterestPaid = detailsQuery.value(DetailsAdditionalInterestPaid).toDouble();
                     sale.balanceDue = detailsQuery.value(DetailsBalanceDue).toDouble();
                     sale.paidInstallments =
                         detailsQuery.value(DetailsPaidInstallments).toInt();
@@ -1055,8 +1077,8 @@ application::CommercialSaleRegistrationDetailsDto SqlCommercial::saleRegistratio
                             if (!installmentsQuery.prepare(QStringLiteral(
                                     "SELECT installment_number, scheduled_date, expected_amount, "
                                     "capital_allocation, interest_allocation, remaining_balance, "
-                                    "paid_amount, late_fee, paid_date, status, is_extraordinary "
-                                    "FROM sale_payments WHERE sale_folio = :folio "
+                                    "paid_amount, late_fee, paid_date, status, is_extraordinary, interest_iva_allocation "
+                                    "FROM sale_payments WHERE financing_id = (SELECT financing_id FROM sale_financing WHERE sale_folio = :folio AND is_current) "
                                     "ORDER BY scheduled_date, id"))) {
                                 failure = installmentsQuery.lastError().text();
                             } else {
@@ -1082,6 +1104,7 @@ application::CommercialSaleRegistrationDetailsDto SqlCommercial::saleRegistratio
                                         installment.paidDate = installmentsQuery.value(8).toDate();
                                         installment.status = installmentsQuery.value(9).toString();
                                         installment.isExtraordinary = installmentsQuery.value(10).toBool();
+                                        installment.interestIvaAllocation = installmentsQuery.value(11).toDouble();
                                         financing.installments << installment;
                                     }
                                 }
@@ -1105,7 +1128,7 @@ application::CommercialSaleRegistrationDetailsDto SqlCommercial::saleRegistratio
 }
 
 bool SqlCommercial::updatePaymentWaiver(int paymentFolio, bool waived,
-                                       domain::UserRole role, QString *error)
+                                        domain::UserRole role, QString *error)
 {
     if (role != domain::UserRole::Admin) {
         if (error)
@@ -1123,7 +1146,7 @@ bool SqlCommercial::updatePaymentWaiver(int paymentFolio, bool waived,
         } else {
             QSqlQuery query(db);
             if (!query.prepare(QStringLiteral(
-                    "UPDATE sale_payments SET is_waived = :waived WHERE id = :payment_folio"))) {
+                    "UPDATE sale_payments SET is_waived = :waived WHERE id = :payment_folio AND financing_id IN (SELECT financing_id FROM sale_financing WHERE is_current)"))) {
                 failure = query.lastError().text();
             } else {
                 query.bindValue(QStringLiteral(":waived"), waived);
@@ -1164,7 +1187,7 @@ bool SqlCommercial::updatePaymentStatusesForSchedule(int saleFolio,
             QSqlQuery query(db);
             if (!query.prepare(QStringLiteral(
                     "UPDATE sale_payments SET status = 'Atrasado' "
-                    "WHERE sale_folio = :sale_folio "
+                    "WHERE financing_id = (SELECT financing_id FROM sale_financing WHERE sale_folio = :sale_folio AND is_current) "
                     "AND scheduled_date < :current_date "
                     "AND paid_date IS NULL AND paid_amount = 0 "
                     "AND status IN ('Pendiente', 'Atrasado')"))) {
@@ -1249,8 +1272,8 @@ bool SqlCommercial::recordPayment(const application::CommercialPaymentDto &payme
                         "interest_allocation, remaining_balance, EXISTS ("
                         "SELECT 1 FROM sales s "
                         "JOIN vehicle_acquisitions acq ON acq.vehicle_folio = s.vehicle_folio "
-                        "WHERE s.folio = sale_payments.sale_folio) "
-                        "FROM sale_payments WHERE id = :id AND sale_folio = :sale_folio "
+                        "WHERE s.folio = (SELECT sale_folio FROM sale_financing WHERE financing_id = sale_payments.financing_id)) "
+                        "FROM sale_payments WHERE id = :id AND financing_id = (SELECT financing_id FROM sale_financing WHERE sale_folio = :sale_folio AND is_current) "
                         "AND paid_date IS NULL AND paid_amount = 0 FOR UPDATE"))) {
                     failure = currentPayment.lastError().text();
                 } else {
@@ -1298,7 +1321,7 @@ bool SqlCommercial::recordPayment(const application::CommercialPaymentDto &payme
                                         "THEN :is_waived ELSE is_waived END, "
                                         "reference_number = :reference_number, notes = :notes, "
                                         "installment_number = :installment_number "
-                                        "WHERE id = :id AND sale_folio = :sale_folio "
+                                        "WHERE id = :id AND financing_id = (SELECT financing_id FROM sale_financing WHERE sale_folio = :sale_folio AND is_current) "
                                         "AND paid_date IS NULL AND paid_amount = 0"))) {
                                     failure = update.lastError().text();
                                 } else {
@@ -1345,12 +1368,12 @@ bool SqlCommercial::recordPayment(const application::CommercialPaymentDto &payme
                                         QSqlQuery remainder(db);
                                         if (!remainder.prepare(QStringLiteral(
                                                 "INSERT INTO sale_payments "
-                                                "(sale_folio, installment_number, scheduled_date, "
+                                                "(financing_id, installment_number, scheduled_date, "
                                                 "expected_amount, paid_date, paid_amount, "
                                                 "capital_allocation, interest_allocation, "
                                                 "remaining_balance, late_fee, status, is_partial, "
                                                 "is_waived, payment_method, reference_number, notes) "
-                                                "VALUES (:sale_folio, NULL, :scheduled_date, "
+                                                "VALUES ((SELECT financing_id FROM sale_financing WHERE sale_folio = :sale_folio AND is_current), NULL, :scheduled_date, "
                                                 ":expected_amount, NULL, 0, :capital_allocation, "
                                                 ":interest_allocation, :remaining_balance, 0, "
                                                 "'Pendiente', FALSE, FALSE, NULL, NULL, NULL)"))) {
@@ -1420,7 +1443,7 @@ UPDATE sale_payments
        notes = :notes,
        installment_number = :installment_number
  WHERE id = :id
-   AND sale_folio = :sale_folio
+   AND financing_id = (SELECT financing_id FROM sale_financing WHERE sale_folio = :sale_folio AND is_current)
    AND paid_date IS NULL
    AND paid_amount = 0
 )SQL";
@@ -1534,8 +1557,8 @@ bool SqlCommercial::recordExtraordinaryPayment(
                     "WHERE s.folio = fin.sale_folio), "
                     "target_payment.scheduled_date "
                     "FROM sale_payments target_payment "
-                    "JOIN sale_financing fin ON fin.sale_folio = target_payment.sale_folio "
-                    "WHERE target_payment.id = :id AND target_payment.sale_folio = :sale_folio "
+                    "JOIN sale_financing fin ON fin.financing_id = target_payment.financing_id "
+                    "WHERE target_payment.id = :id AND fin.sale_folio = :sale_folio AND fin.is_current "
                     "AND target_payment.paid_date IS NULL AND target_payment.paid_amount = 0 "
                     "FOR UPDATE OF target_payment, fin"))) {
                 failure = financing.lastError().text();
@@ -1558,7 +1581,7 @@ bool SqlCommercial::recordExtraordinaryPayment(
                     QSqlQuery latest(db);
                     if (!latest.prepare(QStringLiteral(
                             "SELECT id FROM sale_payments "
-                            "WHERE sale_folio = :sale_folio AND paid_date IS NULL "
+                            "WHERE financing_id = (SELECT financing_id FROM sale_financing WHERE sale_folio = :sale_folio AND is_current) AND paid_date IS NULL "
                             "ORDER BY scheduled_date DESC, id DESC LIMIT 1"))) {
                         failure = latest.lastError().text();
                     } else {
@@ -1599,7 +1622,7 @@ bool SqlCommercial::recordExtraordinaryPayment(
                                         "reference_number = :reference_number, "
                                         "notes = 'Pago a Capital Extraordinario', "
                                         "installment_number = :installment_number "
-                                        "WHERE id = :id AND sale_folio = :sale_folio "
+                                        "WHERE id = :id AND financing_id = (SELECT financing_id FROM sale_financing WHERE sale_folio = :sale_folio AND is_current) "
                                         "AND paid_date IS NULL AND paid_amount = 0"))) {
                                     failure = update.lastError().text();
                                 } else {
@@ -1641,7 +1664,7 @@ bool SqlCommercial::recordExtraordinaryPayment(
                                                 1, monthlyRatePercent, vehicleAcquired,
                                                 &remainderPlan, &failure)) {
                                             failure = QStringLiteral(
-                                                "No se pudo recalcular el saldo posterior al pago extraordinario: %1")
+                                                          "No se pudo recalcular el saldo posterior al pago extraordinario: %1")
                                                           .arg(failure);
                                         }
                                         if (failure.isEmpty()) {
@@ -1650,12 +1673,12 @@ bool SqlCommercial::recordExtraordinaryPayment(
                                             QSqlQuery remainder(db);
                                             if (!remainder.prepare(QStringLiteral(
                                                     "INSERT INTO sale_payments "
-                                                    "(sale_folio, installment_number, scheduled_date, "
+                                                    "(financing_id, installment_number, scheduled_date, "
                                                     "expected_amount, paid_date, paid_amount, "
                                                     "capital_allocation, interest_allocation, "
                                                     "remaining_balance, late_fee, status, is_partial, "
                                                     "is_waived, payment_method, reference_number, notes) "
-                                                    "VALUES (:sale_folio, NULL, :scheduled_date, "
+                                                    "VALUES ((SELECT financing_id FROM sale_financing WHERE sale_folio = :sale_folio AND is_current), NULL, :scheduled_date, "
                                                     ":expected_amount, NULL, 0, :capital_allocation, "
                                                     ":interest_allocation, :remaining_balance, 0, "
                                                     "'Pendiente', FALSE, FALSE, NULL, NULL, NULL) "
@@ -1695,7 +1718,7 @@ bool SqlCommercial::recordExtraordinaryPayment(
                                                             "capital_allocation = :capital_allocation, "
                                                             "interest_allocation = :interest_allocation, "
                                                             "remaining_balance = :remaining_balance "
-                                                            "WHERE id = :id AND sale_folio = :sale_folio "
+                                                            "WHERE id = :id AND financing_id = (SELECT financing_id FROM sale_financing WHERE sale_folio = :sale_folio AND is_current) "
                                                             "AND paid_date IS NULL AND paid_amount = 0"))) {
                                                         failure = persistRecalculation.lastError().text();
                                                     } else {
@@ -1769,53 +1792,70 @@ bool SqlCommercial::refinanceSale(const application::SaleRefinancingDto &refinan
         } else if (!db.transaction()) {
             failure = db.lastError().text();
         } else {
+            int parentId = 0;
+            int newFinancingId = 0;
             {
                 QSqlQuery lock(db);
                 lock.prepare(QStringLiteral(
-                    "SELECT status FROM sale_financing WHERE sale_folio = :sale_folio FOR UPDATE"));
+                    "SELECT s.folio FROM sales s WHERE s.folio = :sale_folio FOR UPDATE"));
+                lock.bindValue(QStringLiteral(":sale_folio"), refinancing.saleFolio);
+                if (!lock.exec() || !lock.next())
+                    failure = QStringLiteral("No se pudo bloquear la venta.");
+            }
+            if (failure.isEmpty()) {
+                QSqlQuery lock(db);
+                lock.prepare(QStringLiteral(
+                    "SELECT financing_id, status FROM sale_financing "
+                    "WHERE sale_folio = :sale_folio AND is_current FOR UPDATE"));
                 lock.bindValue(QStringLiteral(":sale_folio"), refinancing.saleFolio);
                 if (!lock.exec())
                     failure = lock.lastError().text();
                 else if (!lock.next())
-                    failure = QStringLiteral("No existe financiamiento para la venta %1.")
-                                  .arg(refinancing.saleFolio);
-                else if (lock.value(0).toString() == QStringLiteral("Liquidado"))
-                    failure = QStringLiteral("No se puede refinanciar una venta liquidada.");
+                    failure = QStringLiteral("No existe financiamiento vigente.");
+                else if (lock.value(1).toString() == QStringLiteral("Liquidado")
+                         || lock.value(1).toString() == QStringLiteral("Cancelado"))
+                    failure = QStringLiteral("No se puede refinanciar este financiamiento.");
+                else
+                    parentId = lock.value(0).toInt();
             }
-
             if (failure.isEmpty()) {
                 QSqlQuery retire(db);
                 retire.prepare(QStringLiteral(
                     "UPDATE sale_payments SET status = 'Refinanciado' "
-                    "WHERE sale_folio = :sale_folio "
-                    "AND status IN ('Pendiente', 'Parcial', 'Atrasado')"));
-                retire.bindValue(QStringLiteral(":sale_folio"), refinancing.saleFolio);
+                    "WHERE financing_id = :id AND status IN ('Pendiente', 'Atrasado') "
+                    "AND paid_date IS NULL AND paid_amount = 0"));
+                retire.bindValue(QStringLiteral(":id"), parentId);
                 if (!retire.exec())
                     failure = retire.lastError().text();
             }
-
             if (failure.isEmpty()) {
-                QSqlQuery updateFinancing(db);
-                updateFinancing.prepare(QStringLiteral(
-                    "UPDATE sale_financing SET amount_to_finance = :amount_to_finance, "
-                    "interest_rate = :interest_rate, months_term = :months_term, "
-                    "monthly_payment = :monthly_payment, "
-                    "final_calculated_price = :final_calculated_price, status = 'Al Corriente' "
-                    "WHERE sale_folio = :sale_folio"));
-                updateFinancing.bindValue(QStringLiteral(":amount_to_finance"),
-                                          refinancing.refinancingAmount);
-                updateFinancing.bindValue(QStringLiteral(":interest_rate"),
-                                          refinancing.interestRatePercent);
-                updateFinancing.bindValue(QStringLiteral(":months_term"), refinancing.monthsTerm);
-                updateFinancing.bindValue(QStringLiteral(":monthly_payment"),
-                                          refinancing.monthlyPayment);
-                updateFinancing.bindValue(QStringLiteral(":final_calculated_price"),
-                                          refinancing.finalCalculatedPrice);
-                updateFinancing.bindValue(QStringLiteral(":sale_folio"), refinancing.saleFolio);
-                if (!updateFinancing.exec())
-                    failure = updateFinancing.lastError().text();
-                else if (updateFinancing.numRowsAffected() != 1)
-                    failure = QStringLiteral("No se encontró el financiamiento que se va a actualizar.");
+                QSqlQuery retire(db);
+                retire.prepare(QStringLiteral(
+                    "UPDATE sale_financing SET is_current = FALSE, status = 'Refinanciado' "
+                    "WHERE financing_id = :id AND is_current"));
+                retire.bindValue(QStringLiteral(":id"), parentId);
+                if (!retire.exec() || retire.numRowsAffected() != 1)
+                    failure = QStringLiteral("No se pudo cerrar el financiamiento anterior.");
+            }
+            if (failure.isEmpty()) {
+                QSqlQuery insert(db);
+                insert.prepare(QStringLiteral(
+                    "INSERT INTO sale_financing (sale_folio, parent_financing_id, down_payment, "
+                    "amount_to_finance, interest_rate, months_term, monthly_payment, "
+                    "final_calculated_price, aval_id) "
+                    "SELECT sale_folio, financing_id, 0, :amount, :rate, :term, :monthly, "
+                    ":price, aval_id FROM sale_financing WHERE financing_id = :parent "
+                    "RETURNING financing_id"));
+                insert.bindValue(QStringLiteral(":amount"), refinancing.refinancingAmount);
+                insert.bindValue(QStringLiteral(":rate"), refinancing.interestRatePercent);
+                insert.bindValue(QStringLiteral(":term"), refinancing.monthsTerm);
+                insert.bindValue(QStringLiteral(":monthly"), refinancing.monthlyPayment);
+                insert.bindValue(QStringLiteral(":price"), refinancing.finalCalculatedPrice);
+                insert.bindValue(QStringLiteral(":parent"), parentId);
+                if (!insert.exec() || !insert.next())
+                    failure = QStringLiteral("No se pudo crear el refinanciamiento: %1").arg(insert.lastError().text());
+                else
+                    newFinancingId = insert.value(0).toInt();
             }
 
             for (const application::SaleInstallmentDto &installment : refinancing.installments) {
@@ -1823,11 +1863,11 @@ bool SqlCommercial::refinanceSale(const application::SaleRefinancingDto &refinan
                     break;
                 QSqlQuery insert(db);
                 insert.prepare(QStringLiteral(
-                    "INSERT INTO sale_payments (sale_folio, installment_number, scheduled_date, "
+                    "INSERT INTO sale_payments (financing_id, installment_number, scheduled_date, "
                     "expected_amount, capital_allocation, interest_allocation, remaining_balance, "
-                    "status) VALUES (:sale_folio, NULL, :scheduled_date, :expected_amount, "
+                    "status) VALUES (:financing_id, NULL, :scheduled_date, :expected_amount, "
                     ":capital_allocation, :interest_allocation, :remaining_balance, 'Pendiente')"));
-                insert.bindValue(QStringLiteral(":sale_folio"), refinancing.saleFolio);
+                insert.bindValue(QStringLiteral(":financing_id"), newFinancingId);
                 insert.bindValue(QStringLiteral(":scheduled_date"), installment.dueDate);
                 insert.bindValue(QStringLiteral(":expected_amount"), installment.expectedAmount);
                 insert.bindValue(QStringLiteral(":capital_allocation"), installment.capitalAllocation);

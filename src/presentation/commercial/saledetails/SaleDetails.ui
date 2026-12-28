@@ -25,7 +25,7 @@
         <string/>
        </property>
        <property name="icon">
-        <iconset resource="../../../../resources/Resources.qrc">
+        <iconset>
          <normaloff>:/icons/back-arrow.svg</normaloff>:/icons/back-arrow.svg</iconset>
        </property>
        <property name="class" stdset="0">
@@ -52,7 +52,7 @@
         <string>Actualizar financiamiento</string>
        </property>
        <property name="icon">
-        <iconset resource="../../../../resources/Resources.qrc">
+        <iconset>
          <normaloff>:/icons/edit.svg</normaloff>:/icons/edit.svg</iconset>
        </property>
        <property name="toolButtonStyle">
@@ -110,7 +110,7 @@
              <string>Detalle completo</string>
             </property>
             <property name="icon">
-             <iconset resource="../../../../resources/Resources.qrc">
+             <iconset>
               <normaloff>:/icons/popup-link-icon.svg</normaloff>:/icons/popup-link-icon.svg</iconset>
             </property>
             <property name="iconSize">
@@ -241,17 +241,17 @@
           <property name="horizontalSpacing">
            <number>25</number>
           </property>
+          <item row="4" column="2">
+           <widget class="QLabel" name="balanceDueLabel">
+            <property name="text">
+             <string>Adeudo Actual:</string>
+            </property>
+           </widget>
+          </item>
           <item row="0" column="0">
            <widget class="QLabel" name="totalLabel">
             <property name="text">
              <string>Total:</string>
-            </property>
-           </widget>
-          </item>
-          <item row="0" column="1">
-           <widget class="QLabel" name="totalValue">
-            <property name="text">
-             <string/>
             </property>
            </widget>
           </item>
@@ -262,22 +262,15 @@
             </property>
            </widget>
           </item>
-          <item row="0" column="3">
-           <widget class="QLabel" name="downPaymentValue">
+          <item row="1" column="1">
+           <widget class="QLabel" name="amountToFinanceValue">
             <property name="text">
              <string/>
             </property>
            </widget>
           </item>
-          <item row="1" column="0">
-           <widget class="QLabel" name="amountToFinanceLabel">
-            <property name="text">
-             <string>Monto financiado:</string>
-            </property>
-           </widget>
-          </item>
-          <item row="1" column="1">
-           <widget class="QLabel" name="amountToFinanceValue">
+          <item row="4" column="1">
+           <widget class="QLabel" name="originalDueValue">
             <property name="text">
              <string/>
             </property>
@@ -290,17 +283,24 @@
             </property>
            </widget>
           </item>
-          <item row="1" column="3">
-           <widget class="QLabel" name="paidValue">
+          <item row="2" column="2">
+           <widget class="QLabel" name="interestPaidLabel">
+            <property name="text">
+             <string>Pago de intereses extraordinarios:</string>
+            </property>
+           </widget>
+          </item>
+          <item row="0" column="3">
+           <widget class="QLabel" name="downPaymentValue">
             <property name="text">
              <string/>
             </property>
            </widget>
           </item>
-          <item row="2" column="0">
-           <widget class="QLabel" name="capitalPaidLabel">
+          <item row="0" column="1">
+           <widget class="QLabel" name="totalValue">
             <property name="text">
-             <string>Pago al capital:</string>
+             <string/>
             </property>
            </widget>
           </item>
@@ -311,10 +311,10 @@
             </property>
            </widget>
           </item>
-          <item row="2" column="2">
-           <widget class="QLabel" name="interestPaidLabel">
+          <item row="1" column="3">
+           <widget class="QLabel" name="paidValue">
             <property name="text">
-             <string>Pago de intereses:</string>
+             <string/>
             </property>
            </widget>
           </item>
@@ -325,29 +325,57 @@
             </property>
            </widget>
           </item>
-          <item row="3" column="0">
+          <item row="1" column="0">
+           <widget class="QLabel" name="amountToFinanceLabel">
+            <property name="text">
+             <string>Monto financiado:</string>
+            </property>
+           </widget>
+          </item>
+          <item row="4" column="3">
+           <widget class="QLabel" name="balanceDueValue">
+            <property name="text">
+             <string/>
+            </property>
+           </widget>
+          </item>
+          <item row="4" column="0">
            <widget class="QLabel" name="originalDueLabel">
             <property name="text">
              <string>Adeudo original:</string>
             </property>
            </widget>
           </item>
+          <item row="2" column="0">
+           <widget class="QLabel" name="capitalPaidLabel">
+            <property name="text">
+             <string>Pago al capital:</string>
+            </property>
+           </widget>
+          </item>
+          <item row="3" column="0">
+           <widget class="QLabel" name="ivaInterestPaidLabel">
+            <property name="text">
+             <string>Pago de IVA de intereses:</string>
+            </property>
+           </widget>
+          </item>
           <item row="3" column="1">
-           <widget class="QLabel" name="originalDueValue">
+           <widget class="QLabel" name="ivaInterestPaidValue">
             <property name="text">
              <string/>
             </property>
            </widget>
           </item>
           <item row="3" column="2">
-           <widget class="QLabel" name="balanceDueLabel">
+           <widget class="QLabel" name="extraInterestPaidLabel">
             <property name="text">
-             <string>Adeudo Actual:</string>
+             <string>Pago de intereses adicionales:</string>
             </property>
            </widget>
           </item>
           <item row="3" column="3">
-           <widget class="QLabel" name="balanceDueValue">
+           <widget class="QLabel" name="extraInterestPaidValue">
             <property name="text">
              <string/>
             </property>
@@ -535,8 +563,6 @@
    </item>
   </layout>
  </widget>
- <resources>
-  <include location="../../../../resources/Resources.qrc"/>
- </resources>
+ <resources/>
  <connections/>
 </ui>
